@@ -748,6 +748,23 @@ defmodule UnifiApi.Client do
   end
 
   @doc """
+  Performs a `multipart/form-data` POST.
+
+  `fields` goes to Req's `:form_multipart` option: a keyword list or map
+  whose values are binaries or `{binary, filename: name, content_type:
+  mime}` tuples. Accepts `:params` like `post/4`. Used by
+  `UnifiApi.Protect.Files.upload/4`.
+  """
+  @spec post_multipart(client(), String.t(), Enumerable.t(), keyword()) :: response()
+  def post_multipart(client, path, fields, opts \\ []) do
+    params = build_params(opts)
+
+    client
+    |> Req.post(url: path, form_multipart: fields, params: params)
+    |> handle_response()
+  end
+
+  @doc """
   Performs a DELETE request.
 
   ## Examples
@@ -825,11 +842,20 @@ defmodule UnifiApi.Client do
   @doc """
   Creates a lazy stream that automatically paginates through results.
 
+  For the Network integration API's list endpoints, which wrap every page
+  in `%{"offset" => _, "limit" => _, "count" => _, "totalCount" => _,
+  "data" => [...]}`. The stream yields the `"data"` items, not the
+  envelopes.
+
   Uses `Stream.resource/3` to fetch pages on demand. Each page requests
-  up to `:limit` items (default 200, the API maximum). The stream halts
-  when a page returns fewer items than the limit, when `:max_pages` /
-  `:max_items` is reached, or (post-v0.4.0) after a single
-  `RateLimitError` retry-after backoff retries the same page.
+  up to `:limit` items (default 200, the API maximum for most endpoints).
+  The next page starts at `offset + count` — the items actually received,
+  so a controller that caps `limit` below the requested page size cannot
+  make the stream skip items. The stream halts once `totalCount` items
+  have been seen (or a page comes back empty), when `:max_pages` /
+  `:max_items` is reached, or after a single `RateLimitError` retry-after
+  backoff retries the same page. A response without the envelope ends the
+  stream with an `:unexpected` `UnifiApi.StreamError`.
 
   ## Error contract (changed in v0.4.0 — breaking)
 
@@ -896,12 +922,37 @@ defmodule UnifiApi.Client do
     # risks duplicate/stale data on paginated reads. RateLimitError is
     # handled explicitly below (one retry-after backoff then yield).
     stream_client = Req.merge(client, retry: false)
-    fetch = &get(stream_client, path, Keyword.merge(base_opts, limit: page_size, offset: &1))
-    advance = fn offset -> offset + page_size end
-    bounds = {page_size, max_pages, max_items, raise_errors, path}
+
+    fetch = fn offset ->
+      stream_client
+      |> get(path, Keyword.merge(base_opts, limit: page_size, offset: offset))
+      |> envelope_page(offset)
+    end
+
+    advance = fn offset, items -> offset + length(items) end
+    bounds = {max_pages, max_items, raise_errors, path}
 
     stream_resource({0, 0, 0, false}, fetch, advance, bounds)
   end
+
+  # `totalCount` decides the last page rather than a short page: the
+  # controller may cap `limit` below the requested page size, which would
+  # otherwise end the stream after the first page. An empty page also ends
+  # it, so items deleted mid-scan cannot leave the stream re-requesting an
+  # offset past the end forever.
+  defp envelope_page({:ok, %{"data" => items, "totalCount" => total}}, offset)
+       when is_list(items) and is_integer(total) do
+    {:ok, items, items != [] and offset + length(items) < total}
+  end
+
+  defp envelope_page(other, _offset), do: other
+
+  # Bare-list pages (`stream_v1/3`, `stream_paged/2`): a short page is the
+  # last one.
+  defp list_page({:ok, items}, page_size) when is_list(items),
+    do: {:ok, items, length(items) >= page_size}
+
+  defp list_page(other, _page_size), do: other
 
   @doc """
   Generic page-number paginator for v2 endpoints that don't fit
@@ -956,10 +1007,11 @@ defmodule UnifiApi.Client do
     max_pages = opts[:max_pages]
     max_items = opts[:max_items]
 
-    advance = fn cursor -> cursor + increment end
-    bounds = {page_size, max_pages, max_items, raise_errors, "stream_paged"}
+    fetch = fn cursor -> cursor |> fetch_page.() |> list_page(page_size) end
+    advance = fn cursor, _items -> cursor + increment end
+    bounds = {max_pages, max_items, raise_errors, "stream_paged"}
 
-    stream_resource({initial, 0, 0, false}, fetch_page, advance, bounds)
+    stream_resource({initial, 0, 0, false}, fetch, advance, bounds)
   end
 
   @doc """
@@ -995,19 +1047,23 @@ defmodule UnifiApi.Client do
 
     fetch = fn start ->
       params = base_params ++ [_start: start, _limit: page_size]
-      get_v1(stream_client, path, params: params)
+
+      stream_client
+      |> get_v1(path, params: params)
+      |> list_page(page_size)
     end
 
-    advance = fn start -> start + page_size end
-    bounds = {page_size, opts[:max_pages], opts[:max_items], raise_errors, path}
+    advance = fn start, _items -> start + page_size end
+    bounds = {opts[:max_pages], opts[:max_items], raise_errors, path}
 
     stream_resource({0, 0, 0, false}, fetch, advance, bounds)
   end
 
   # Shared `Stream.resource` core for `stream/3`, `stream_v1/3`, and
   # `stream_paged/2`. State is `{cursor, pages_fetched, items_yielded,
-  # retried_429?}`. `fetch` is a 1-arity fn `cursor -> result`; `advance`
-  # is `cursor -> next_cursor` for the success branch.
+  # retried_429?}`. `fetch` is a 1-arity fn returning `{:ok, items, more?}`
+  # for a page, `{:error, reason}`, or any other `{:ok, body}` (an
+  # unexpected response); `advance` is `(cursor, items) -> next_cursor`.
   #
   # Caps (`:max_pages` / `:max_items`) and one-shot RateLimitError
   # retry-after backoff apply uniformly to all three stream variants.
@@ -1015,7 +1071,7 @@ defmodule UnifiApi.Client do
          initial,
          fetch,
          advance,
-         {page_size, max_pages, max_items, raise_errors, path}
+         {max_pages, max_items, raise_errors, path}
        ) do
     Stream.resource(
       fn -> initial end,
@@ -1031,7 +1087,7 @@ defmodule UnifiApi.Client do
 
             true ->
               case fetch.(cursor) do
-                {:ok, page} when is_list(page) ->
+                {:ok, page, more?} ->
                   pages_now = pages + 1
 
                   emit =
@@ -1045,13 +1101,13 @@ defmodule UnifiApi.Client do
                   items_now = items + length(emit)
 
                   halt? =
-                    length(page) < page_size or
+                    not more? or
                       (max_pages != nil and pages_now >= max_pages) or
                       (max_items != nil and items_now >= max_items)
 
                   if halt?,
                     do: {emit, :halt},
-                    else: {emit, {advance.(cursor), pages_now, items_now, retried?}}
+                    else: {emit, {advance.(cursor, page), pages_now, items_now, retried?}}
 
                 {:error, %UnifiApi.RateLimitError{retry_after: secs}} when not retried? ->
                   # Honour the controller's Retry-After header once, then
@@ -1065,10 +1121,10 @@ defmodule UnifiApi.Client do
                 {:error, reason} ->
                   handle_stream_error(raise_errors, reason, path, cursor)
 
-                {:ok, non_list} ->
+                {:ok, unexpected} ->
                   handle_stream_error(
                     raise_errors,
-                    {:unexpected_response, non_list},
+                    {:unexpected_response, unexpected},
                     path,
                     cursor
                   )

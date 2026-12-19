@@ -5,6 +5,103 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - Unreleased
+
+Brings the library to the latest official specs — **Network API v11.1.61**
+and **Protect API v7.4.119** — covering every endpoint in both, and fixes
+pagination and lookup bugs that made several functions unusable against a
+real controller.
+
+> **Upgrading from 0.4.0?** Four small breaking changes, each replacing a
+> call that could not work; see [UPGRADING.md](UPGRADING.md).
+
+### Fixed
+
+- Every Network `stream*` function (`Sites.stream/2`, `Devices.stream/3`,
+  `Clients.stream/3`, `Resources.stream_*`, …) yielded only
+  `{:error, %UnifiApi.StreamError{kind: :unexpected}, 0}` against a real
+  controller: `UnifiApi.Client.stream/3` expected each page to be a bare
+  list, but the integration API wraps pages in
+  `%{"offset", "limit", "count", "totalCount", "data"}`. Streams now unwrap
+  `"data"`, advance by the items actually received (a controller that caps
+  `limit` can no longer make a stream skip items), and stop at
+  `totalCount` or on an empty page.
+- `Network.Sites.find_by_name/2` and `find_by_internal_reference/2` raised
+  `BadMapError` on the page envelope and only ever searched the first 25
+  sites. They now walk every page lazily, stop at the first match, and
+  surface a failed request as its umbrella error rather than `:not_found`.
+- The `UnifiApi.DPI.Names` / README DPI recipe passed page envelopes (and only
+  the first 25 applications) to `with_names/2`, which crashed. The docs now
+  collect the category and application lists with the streams.
+- `Network.Hotspot.delete_vouchers` never sent the API-required `filter`
+  query parameter, so every call was rejected. It now takes the filter as a
+  required argument.
+- Protect `Chimes`/`Lights`/`Liveviews`/`Sensors` `stream/2` re-requested the
+  same full array forever once a controller had ≥ 200 of those devices
+  (Protect list endpoints are unpaginated and ignore `offset`/`limit`).
+  Removed — `list/1` already returns everything.
+- Doc and README examples corrected against the spec: device adoption
+  (`macAddress` + `ignoreDeviceLimit`), device/port actions (`RESTART`,
+  `POWER_CYCLE`), firewall policy creation (`action: %{type: _}`,
+  `ipProtocolScope`, `loggingEnabled`), network creation (`management`,
+  `enabled`), DNS records (`domain`, `ipv4Address`, …), ACL reordering
+  (`orderedAclRuleIds`), device fields (`macAddress`, `ipAddress`) and
+  device states (`ONLINE` / `OFFLINE`). Network `list*` docs describe the
+  page envelope they return.
+
+### Added
+
+- Network:
+  - `Clients.get/3`, `Clients.execute_action/4`
+    (`AUTHORIZE_GUEST_ACCESS` / `UNAUTHORIZE_GUEST_ACCESS`).
+  - `Firewall.get_policy_ordering/4`, `update_policy_ordering/5`,
+    `patch_policy/4`.
+  - `Networks.get_references/3`.
+  - `Wifi.get/3`, `create/3`, `update/4`, `delete/4`.
+  - `TrafficMatching.get/3`, `create/3`, `update/4`, `delete/3`.
+  - Hotspot guests: `Hotspot.list_guests/3`, `stream_guests/3`,
+    `get_guest/3`, `unauthorize_guest/3`, `unauthorize_guests/3`,
+    `issue_personal_wifi_password/3`, `revoke_personal_wifi_password/3`.
+  - `UnifiApi.Network.Switching` — LAGs, MC-LAG domains and switch stacks
+    (`list_*`, `stream_*`, `get_*`).
+- Protect:
+  - `UnifiApi.Protect.Subscription` — supervised WebSocket client for
+    `/v1/subscribe/devices`, `/v1/subscribe/events` and
+    `/v1/subscribe/updates?modelKeys=…`. Delivers each message as
+    `{:unifi_protect, pid, map}` plus `:connected` /
+    `{:disconnected, reason}` lifecycle messages, answers pings, reconnects
+    with jittered exponential backoff, stops permanently on 401/403, and
+    uses the client's API key and TLS options (including
+    `cert_fingerprints` pinning).
+  - New modules: `Info` (`/v1/meta/info`), `Sirens`, `Speakers`, `Relays`,
+    `AlarmHubs`, `Fobs`, `Bridges`, `LinkStations`, `Users`,
+    `IdentityUsers` (`/v1/ulp-users`), `ArmProfiles`,
+    `ExternalArmProfiles`, `AlarmManager`, `Files`, `POS`.
+  - `Cameras`: `snapshot/3` `:channel` option (`"main"` / `"package"`),
+    `get_rtsps_streams/2`, `create_rtsps_streams/3`,
+    `delete_rtsps_streams/3`, `create_talkback_session/2`,
+    `disable_mic_permanently/2`.
+  - `Liveviews.create/2`, `Liveviews.update/3`.
+- `UnifiApi.Client.post_multipart/4`.
+- New runtime dependency: `mint_web_socket ~> 1.0` (on top of the Mint that
+  Req/Finch already pull in).
+
+### Changed
+
+- `Network.Hotspot.delete_vouchers/2` → `delete_vouchers/3` (required
+  filter).
+- Protect `Chimes`/`Lights`/`Liveviews`/`Sensors`/`Viewers` `list/2` accept
+  only `:params` and `:raw`; `:limit`, `:offset` and `:filter` now raise
+  `ArgumentError` (the API never honoured them).
+- `UnifiApi.Client.stream/3` requires the integration API's page envelope;
+  a bare-list response ends the stream with an `:unexpected` `StreamError`.
+
+### Removed
+
+- `UnifiApi.Protect.{Chimes,Lights,Liveviews,Sensors}.stream/2`.
+- `Network.DPI.with_names/2` (deprecated in 0.4.0) — use
+  `UnifiApi.DPI.Names.with_names/2`.
+
 ## [0.4.0] - 2026-08-13
 
 > **Upgrading from 0.3.0?** This release is deliberately breaking. See
@@ -96,7 +193,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `_start` / `_limit`, mirroring `Client.stream/3`. Added
   `stream/3` variants on `UnifiApi.Network.Events`, `Alarms`, and
   `IDS`.
-- `UnifiApi.Network.DPI.with_names/2` — joins numeric `cat` / `app`
+- `Network.DPI.with_names/2` — joins numeric `cat` / `app`
   IDs against `Resources.list_dpi_categories/1` and
   `list_dpi_applications/1`, populating `category_name` and
   `application_name` on every `by_cat` / `by_app` entry.

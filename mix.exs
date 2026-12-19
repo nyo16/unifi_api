@@ -1,7 +1,7 @@
 defmodule UnifiApi.MixProject do
   use Mix.Project
 
-  @version "0.4.0"
+  @version "0.5.0"
 
   def project do
     [
@@ -80,6 +80,7 @@ defmodule UnifiApi.MixProject do
           UnifiApi.Network.ACL,
           UnifiApi.Network.DNS,
           UnifiApi.Network.TrafficMatching,
+          UnifiApi.Network.Switching,
           UnifiApi.Network.Resources
         ],
         "Network API (Operational, v1)": [
@@ -115,13 +116,31 @@ defmodule UnifiApi.MixProject do
           UnifiApi.Auth.Session
         ],
         "Protect API": [
+          UnifiApi.Protect.Info,
           UnifiApi.Protect.Cameras,
           UnifiApi.Protect.NVR,
           UnifiApi.Protect.Viewers,
           UnifiApi.Protect.Liveviews,
           UnifiApi.Protect.Sensors,
           UnifiApi.Protect.Lights,
-          UnifiApi.Protect.Chimes
+          UnifiApi.Protect.Chimes,
+          UnifiApi.Protect.Sirens,
+          UnifiApi.Protect.Speakers,
+          UnifiApi.Protect.Relays,
+          UnifiApi.Protect.AlarmHubs,
+          UnifiApi.Protect.Fobs,
+          UnifiApi.Protect.Bridges,
+          UnifiApi.Protect.LinkStations,
+          UnifiApi.Protect.ArmProfiles,
+          UnifiApi.Protect.ExternalArmProfiles,
+          UnifiApi.Protect.AlarmManager,
+          UnifiApi.Protect.Users,
+          UnifiApi.Protect.IdentityUsers,
+          UnifiApi.Protect.Files,
+          UnifiApi.Protect.POS
+        ],
+        "Protect API (WebSocket)": [
+          UnifiApi.Protect.Subscription
         ],
         "Protect API (v1)": [
           UnifiApi.Protect.Events
@@ -133,6 +152,7 @@ defmodule UnifiApi.MixProject do
   defp deps do
     [
       {:req, "~> 0.7"},
+      {:mint_web_socket, "~> 1.0"},
       {:plug, "~> 1.0", only: :test},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},

@@ -4,6 +4,9 @@ defmodule UnifiApi.Network.Networks do
 
   Create, read, update, and delete network configurations (VLANs, subnets, etc.)
   on a site.
+
+  Endpoints: `/v1/sites/{siteId}/networks[/{networkId}]` and
+  `GET /v1/sites/{siteId}/networks/{networkId}/references`.
   """
 
   use UnifiApi.Resource, api: :network
@@ -48,9 +51,13 @@ defmodule UnifiApi.Network.Networks do
 
   ## Examples
 
+      # `management` (GATEWAY | SWITCH | UNMANAGED) selects the remaining
+      # required fields; UNMANAGED needs only these four.
       {:ok, network} = UnifiApi.Network.Networks.create(client, site_id, %{
+        management: "UNMANAGED",
         name: "Guest VLAN",
-        vlanId: 100
+        vlanId: 100,
+        enabled: true
       })
   """
   @spec create(Req.Request.t(), String.t(), map()) :: {:ok, term()} | {:error, UnifiApi.Error.t()}
@@ -80,9 +87,12 @@ defmodule UnifiApi.Network.Networks do
   @doc """
   Deletes a network.
 
+  Pass `params: [force: true]` to delete even if the network is referenced.
+
   ## Examples
 
       {:ok, _} = UnifiApi.Network.Networks.delete(client, site_id, network_id)
+      {:ok, _} = UnifiApi.Network.Networks.delete(client, site_id, network_id, params: [force: true])
   """
   @spec delete(Req.Request.t(), String.t(), String.t(), keyword()) ::
           {:ok, term()} | {:error, UnifiApi.Error.t()}
@@ -130,5 +140,22 @@ defmodule UnifiApi.Network.Networks do
   @spec stream(Req.Request.t(), String.t(), keyword()) :: Enumerable.t()
   def stream(client, site_id, opts \\ []) do
     Client.stream(client, "#{prefix(client)}/v1/sites/#{id!(site_id)}/networks", opts)
+  end
+
+  @doc """
+  Lists the resources that reference a network (e.g. WiFi broadcasts,
+  firewall zones) — useful before deleting it.
+
+  ## Examples
+
+      {:ok, refs} = UnifiApi.Network.Networks.get_references(client, site_id, network_id)
+  """
+  @spec get_references(Req.Request.t(), String.t(), String.t()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def get_references(client, site_id, network_id) do
+    Client.get(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/networks/#{id!(network_id)}/references"
+    )
   end
 end

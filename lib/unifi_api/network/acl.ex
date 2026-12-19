@@ -120,7 +120,7 @@ defmodule UnifiApi.Network.ACL do
   ## Examples
 
       {:ok, _} = UnifiApi.Network.ACL.update_ordering(client, site_id, %{
-        ids: ["rule-3", "rule-1", "rule-2"]
+        orderedAclRuleIds: ["rule-3", "rule-1", "rule-2"]
       })
   """
   @spec update_ordering(Req.Request.t(), String.t(), map()) ::

@@ -19,6 +19,25 @@ defmodule UnifiApi.ClientTest do
     get_in(client.options, [:finch, :conn_opts, :transport_opts]) || []
   end
 
+  # Responds with the Network integration API's list-page envelope (the
+  # shape every `/v1/...` list endpoint returns), echoing the requested
+  # offset / limit back like the controller does.
+  defp json_page(conn, items, total) do
+    params = Plug.Conn.fetch_query_params(conn).query_params
+
+    Req.Test.json(conn, %{
+      "offset" => String.to_integer(params["offset"] || "0"),
+      "limit" => String.to_integer(params["limit"] || "25"),
+      "count" => length(items),
+      "totalCount" => total,
+      "data" => items
+    })
+  end
+
+  defp offset_of(conn) do
+    String.to_integer(Plug.Conn.fetch_query_params(conn).query_params["offset"] || "0")
+  end
+
   describe "new/1" do
     test "returns a Req.Request struct" do
       client = Client.new(base_url: "https://10.0.0.1", api_key: "abc")
@@ -801,51 +820,95 @@ defmodule UnifiApi.ClientTest do
   end
 
   describe "stream/3" do
-    test "streams through multiple pages" do
+    test "yields the envelope's data items across pages, halting at totalCount" do
       page_count = :counters.new(1, [:atomics])
 
       client =
         test_client(fn conn ->
           :counters.add(page_count, 1, 1)
-          params = Plug.Conn.fetch_query_params(conn).query_params
-          offset = String.to_integer(params["offset"] || "0")
 
           items =
-            case offset do
+            case offset_of(conn) do
               0 -> Enum.map(1..3, &%{"id" => &1})
               3 -> Enum.map(4..6, &%{"id" => &1})
               6 -> [%{"id" => 7}]
             end
 
-          Req.Test.json(conn, items)
+          json_page(conn, items, 7)
         end)
 
       result = Client.stream(client, "/v1/test", limit: 3) |> Enum.to_list()
 
-      assert length(result) == 7
-      assert List.first(result)["id"] == 1
-      assert List.last(result)["id"] == 7
+      assert Enum.map(result, & &1["id"]) == Enum.to_list(1..7)
       assert :counters.get(page_count, 1) == 3
     end
 
-    test "halts when first page is smaller than limit" do
+    test "a full last page ends the stream without requesting an empty one" do
+      page_count = :counters.new(1, [:atomics])
+
       client =
         test_client(fn conn ->
-          Req.Test.json(conn, [%{"id" => 1}, %{"id" => 2}])
+          :counters.add(page_count, 1, 1)
+          json_page(conn, Enum.map(1..3, &%{"id" => offset_of(conn) + &1}), 6)
         end)
+
+      result = Client.stream(client, "/v1/test", limit: 3) |> Enum.to_list()
+
+      assert length(result) == 6
+      assert :counters.get(page_count, 1) == 2
+    end
+
+    test "advances by the items received when the controller caps the page size" do
+      # Asked for 5 per page; the controller only hands out 2. Advancing by
+      # the requested size would skip items 3-4, and halting on a short page
+      # would stop after the first.
+      offsets = :ets.new(:offsets, [:public, :bag])
+
+      client =
+        test_client(fn conn ->
+          offset = offset_of(conn)
+          :ets.insert(offsets, {:offset, offset})
+          ids = Enum.filter([offset + 1, offset + 2], &(&1 <= 5))
+          json_page(conn, Enum.map(ids, &%{"id" => &1}), 5)
+        end)
+
+      result = Client.stream(client, "/v1/test", limit: 5) |> Enum.to_list()
+
+      assert Enum.map(result, & &1["id"]) == [1, 2, 3, 4, 5]
+      assert offsets |> :ets.lookup(:offset) |> Enum.map(&elem(&1, 1)) |> Enum.sort() == [0, 2, 4]
+    end
+
+    test "halts when first page holds everything" do
+      client = test_client(&json_page(&1, [%{"id" => 1}, %{"id" => 2}], 2))
 
       result = Client.stream(client, "/v1/test", limit: 5) |> Enum.to_list()
       assert length(result) == 2
     end
 
     test "handles empty first page" do
-      client =
-        test_client(fn conn ->
-          Req.Test.json(conn, [])
-        end)
+      client = test_client(&json_page(&1, [], 0))
 
       result = Client.stream(client, "/v1/test") |> Enum.to_list()
       assert result == []
+    end
+
+    test "an empty page halts even when totalCount says more remain" do
+      # Items deleted mid-scan shrink the collection under the cursor; the
+      # stream must not re-request an offset past the end forever.
+      page_count = :counters.new(1, [:atomics])
+
+      client =
+        test_client(fn conn ->
+          :counters.add(page_count, 1, 1)
+
+          items = if offset_of(conn) == 0, do: [%{"id" => 1}, %{"id" => 2}], else: []
+          json_page(conn, items, 10)
+        end)
+
+      assert [%{"id" => 1}, %{"id" => 2}] =
+               Client.stream(client, "/v1/test", limit: 2) |> Enum.to_list()
+
+      assert :counters.get(page_count, 1) == 2
     end
 
     test "is lazy — stops fetching after Enum.take" do
@@ -854,8 +917,7 @@ defmodule UnifiApi.ClientTest do
       client =
         test_client(fn conn ->
           :counters.add(page_count, 1, 1)
-          items = Enum.map(1..3, &%{"id" => &1})
-          Req.Test.json(conn, items)
+          json_page(conn, Enum.map(1..3, &%{"id" => &1}), 100)
         end)
 
       result = Client.stream(client, "/v1/test", limit: 3) |> Enum.take(2)
@@ -875,7 +937,7 @@ defmodule UnifiApi.ClientTest do
               do: [%{"id" => 1}, %{"id" => 2}],
               else: [%{"id" => 3}]
 
-          Req.Test.json(conn, items)
+          json_page(conn, items, 3)
         end)
 
       result =
@@ -906,7 +968,7 @@ defmodule UnifiApi.ClientTest do
           count = :counters.get(page_count, 1)
 
           if count == 1 do
-            Req.Test.json(conn, Enum.map(1..3, &%{"id" => &1}))
+            json_page(conn, Enum.map(1..3, &%{"id" => &1}), 10)
           else
             conn
             |> Plug.Conn.put_resp_content_type("application/json")
@@ -924,14 +986,13 @@ defmodule UnifiApi.ClientTest do
              ] = result
     end
 
-    test "yields error tuple on non-list response" do
-      client =
-        test_client(fn conn ->
-          Req.Test.json(conn, %{"message" => "not a list"})
-        end)
+    test "yields an :unexpected error tuple on a response without the page envelope" do
+      for body <- [%{"message" => "not a page"}, [%{"id" => 1}], %{"data" => [%{"id" => 1}]}] do
+        client = test_client(&Req.Test.json(&1, body))
 
-      assert [{:error, %UnifiApi.StreamError{kind: :unexpected}, 0}] =
-               Client.stream(client, "/v1/test") |> Enum.to_list()
+        assert [{:error, %UnifiApi.StreamError{kind: :unexpected}, 0}] =
+                 Client.stream(client, "/v1/test") |> Enum.to_list()
+      end
     end
 
     test "raise_errors: true restores v0.3 raise behaviour" do

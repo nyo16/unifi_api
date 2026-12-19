@@ -17,6 +17,20 @@ defmodule UnifiApi.StreamErrorTest do
     )
   end
 
+  # The integration API's list-page envelope, which `Client.stream/3` pages
+  # through (`totalCount` decides the last page).
+  defp json_page(conn, items, total) do
+    offset = Plug.Conn.fetch_query_params(conn).query_params["offset"] || "0"
+
+    Req.Test.json(conn, %{
+      "offset" => String.to_integer(offset),
+      "limit" => length(items),
+      "count" => length(items),
+      "totalCount" => total,
+      "data" => items
+    })
+  end
+
   describe "struct / message redaction (CWE-209)" do
     test "message/1 includes kind and status, not raw path/body" do
       err = %StreamError{
@@ -128,12 +142,12 @@ defmodule UnifiApi.StreamErrorTest do
 
           case n do
             0 ->
-              # First page: a short page (1 < limit) → halt with the items
-              Req.Test.json(conn, [%{"id" => "a"}])
+              # First page holds all `totalCount` items → halt with the items
+              json_page(conn, [%{"id" => "a"}], 1)
 
             _ ->
               # Any subsequent fetch (shouldn't happen here, but be defensive)
-              Req.Test.json(conn, [])
+              json_page(conn, [], 1)
           end
         end)
 
@@ -165,8 +179,8 @@ defmodule UnifiApi.StreamErrorTest do
 
           case n do
             0 ->
-              # Full page (5 items, limit 5) → advance to offset 5
-              Req.Test.json(conn, Enum.map(1..5, &%{"id" => &1}))
+              # 5 of 100 items → advance to offset 5
+              json_page(conn, Enum.map(1..5, &%{"id" => &1}), 100)
 
             _ ->
               conn
@@ -200,11 +214,8 @@ defmodule UnifiApi.StreamErrorTest do
 
   describe "stream caps (P3-T6)" do
     test "max_pages halts at the cap regardless of available data" do
-      # Each page returns a full page (10 items). max_pages: 2 → 20 items then halt.
-      client =
-        test_client(fn conn ->
-          Req.Test.json(conn, Enum.map(1..10, &%{"id" => &1}))
-        end)
+      # Each page returns 10 of 1000 items. max_pages: 2 → 20 items then halt.
+      client = test_client(&json_page(&1, Enum.map(1..10, fn i -> %{"id" => i} end), 1000))
 
       result = Client.stream(client, "/v1/test", limit: 10, max_pages: 2) |> Enum.to_list()
       assert length(result) == 20
@@ -233,7 +244,7 @@ defmodule UnifiApi.StreamErrorTest do
       client =
         test_client(fn conn ->
           n = Agent.get_and_update(agent, fn v -> {v, v + 1} end)
-          Req.Test.json(conn, Enum.map(1..10, &%{"id" => "#{n}-#{&1}"}))
+          json_page(conn, Enum.map(1..10, &%{"id" => "#{n}-#{&1}"}), 1000)
         end)
 
       result = Client.stream(client, "/v1/test", limit: 10, max_items: 25) |> Enum.to_list()
@@ -274,12 +285,12 @@ defmodule UnifiApi.StreamErrorTest do
               |> Plug.Conn.send_resp(429, "{}")
 
             1 ->
-              # Retry of the same page now succeeds (full page → advance)
-              Req.Test.json(conn, Enum.map(1..5, &%{"id" => &1}))
+              # Retry of the same page now succeeds (5 of 6 items → advance)
+              json_page(conn, Enum.map(1..5, &%{"id" => &1}), 6)
 
             _ ->
-              # Next page → short page → halt.
-              Req.Test.json(conn, [%{"id" => "short"}])
+              # Next page reaches totalCount → halt.
+              json_page(conn, [%{"id" => "short"}], 6)
           end
         end)
 

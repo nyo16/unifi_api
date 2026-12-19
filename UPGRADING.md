@@ -6,6 +6,70 @@ versions you're moving across.
 
 For the full release history, see [CHANGELOG.md](CHANGELOG.md).
 
+## v0.4.0 → v0.5.0
+
+Targets Network API v11.1.61 and Protect API v7.4.119. Most of the release is
+additive; the breaking changes below all replace calls that could not work
+against a real controller.
+
+### Summary of breaking changes
+
+| Area | What changed | Severity |
+|------|--------------|----------|
+| `Network.Hotspot.delete_vouchers` | `/2` → `/3` with a required filter. | Breaking — but the `/2` call was always rejected by the controller (missing required `filter`). |
+| Protect `stream/2` | Removed from `Chimes`, `Lights`, `Liveviews`, `Sensors`. | Breaking — compile error; it looped forever on ≥ 200 devices. |
+| Protect `list/2` options | `Chimes`/`Lights`/`Liveviews`/`Sensors`/`Viewers` reject `:limit`, `:offset`, `:filter` with `ArgumentError`. | Breaking — the API ignored them; results are unchanged. |
+| `Network.DPI.with_names/2` | Removed (deprecated in 0.4.0). | Breaking — use `UnifiApi.DPI.Names.with_names/2`. |
+| Network `stream*` | Now actually yields items (they returned only an error tuple before). | Fix — code that matched the old error tail sees data. |
+
+### `Hotspot.delete_vouchers/3`
+
+```elixir
+# Before (rejected by the controller: `filter` is required)
+UnifiApi.Network.Hotspot.delete_vouchers(client, site_id)
+
+# After — the filter selects which vouchers to delete
+UnifiApi.Network.Hotspot.delete_vouchers(client, site_id, "expired.eq(true)")
+```
+
+Filterable properties: `id`, `createdAt`, `name`, `code`,
+`authorizedGuestLimit`, `authorizedGuestCount`, `activatedAt`, `expiresAt`,
+`expired`, `timeLimitMinutes`, `dataUsageLimitMBytes`, `rxRateLimitKbps`,
+`txRateLimitKbps`.
+
+### Protect streams and list options
+
+Protect list endpoints return every item in one bare array and take no
+pagination parameters, so the streams and the options are gone:
+
+```elixir
+# Before
+UnifiApi.Protect.Sensors.stream(client) |> Enum.to_list()
+UnifiApi.Protect.Lights.list(client, limit: 10)
+
+# After
+{:ok, sensors} = UnifiApi.Protect.Sensors.list(client)
+{:ok, lights} = UnifiApi.Protect.Lights.list(client)
+lights |> Enum.take(10)
+```
+
+### Network list return values
+
+Nothing changed in what `list*` returns, but the 0.4 docs were wrong: every
+Network `list*` returns one page inside the envelope
+`%{"offset", "limit", "count", "totalCount", "data"}`, not a bare list.
+Match on `"data"`, or use the `stream*` functions, which now work:
+
+```elixir
+{:ok, %{"data" => sites, "totalCount" => total}} = UnifiApi.Network.Sites.list(client)
+all_sites = UnifiApi.Network.Sites.stream(client) |> Enum.to_list()
+```
+
+### New dependency
+
+`mint_web_socket ~> 1.0` (for `UnifiApi.Protect.Subscription`). It depends
+only on Mint, which Req/Finch already require.
+
 ## v0.3.0 → v0.4.0
 
 **Released:** 2026-08-13

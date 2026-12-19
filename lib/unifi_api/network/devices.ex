@@ -72,9 +72,15 @@ defmodule UnifiApi.Network.Devices do
   @doc """
   Adopts a new device into the site.
 
+  The body requires `macAddress` and `ignoreDeviceLimit`.
+
   ## Examples
 
-      {:ok, _} = UnifiApi.Network.Devices.adopt(client, site_id, %{mac: "aa:bb:cc:dd:ee:ff"})
+      {:ok, _} =
+        UnifiApi.Network.Devices.adopt(client, site_id, %{
+          macAddress: "aa:bb:cc:dd:ee:ff",
+          ignoreDeviceLimit: false
+        })
   """
   @spec adopt(Req.Request.t(), String.t(), map(), keyword()) ::
           {:ok, term()} | {:error, UnifiApi.Error.t()}
@@ -120,12 +126,14 @@ defmodule UnifiApi.Network.Devices do
   end
 
   @doc """
-  Executes an action on a device (e.g. restart, locate).
+  Executes an action on an adopted device.
+
+  `action` is `"RESTART"` — the only device action the Network API
+  (v11.1) defines.
 
   ## Examples
 
-      {:ok, _} = UnifiApi.Network.Devices.execute_action(client, site_id, device_id, %{action: "restart"})
-      {:ok, _} = UnifiApi.Network.Devices.execute_action(client, site_id, device_id, %{action: "locate"})
+      {:ok, _} = UnifiApi.Network.Devices.execute_action(client, site_id, device_id, %{action: "RESTART"})
   """
   @spec execute_action(Req.Request.t(), String.t(), String.t(), map()) ::
           {:ok, term()} | {:error, UnifiApi.Error.t()}
@@ -138,12 +146,18 @@ defmodule UnifiApi.Network.Devices do
   end
 
   @doc """
-  Executes an action on a specific device port (e.g. PoE cycle).
+  Executes an action on a specific device port.
+
+  `action` is `"POWER_CYCLE"` (PoE power-cycle) — the only port action the
+  Network API (v11.1) defines.
 
   ## Examples
 
-      # Cycle PoE on port 3
-      {:ok, _} = UnifiApi.Network.Devices.execute_port_action(client, site_id, device_id, 3, %{action: "cycle"})
+      # Power-cycle PoE on port 3
+      {:ok, _} =
+        UnifiApi.Network.Devices.execute_port_action(client, site_id, device_id, 3, %{
+          action: "POWER_CYCLE"
+        })
   """
   @spec execute_port_action(Req.Request.t(), String.t(), String.t(), non_neg_integer(), map()) ::
           {:ok, term()} | {:error, UnifiApi.Error.t()}

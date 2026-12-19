@@ -20,6 +20,12 @@ defmodule UnifiApi.Network.Firewall do
     * `destination` — `%{zoneId, trafficFilter}`
     * `ipProtocolScope`, `connectionStateFilter`, `ipsecFilter`
     * `loggingEnabled`, `schedule`, `metadata`
+
+  ## Endpoints
+
+    * `/v1/sites/{siteId}/firewall/zones[/{firewallZoneId}]`
+    * `/v1/sites/{siteId}/firewall/policies[/{firewallPolicyId}]` (incl. `PATCH`)
+    * `GET|PUT /v1/sites/{siteId}/firewall/policies/ordering`
   """
 
   use UnifiApi.Resource, api: :network
@@ -164,14 +170,20 @@ defmodule UnifiApi.Network.Firewall do
   @doc """
   Creates a new firewall policy.
 
+  Required body fields: `name`, `enabled`, `action`, `source`,
+  `destination` (each with a `zoneId`), `ipProtocolScope`, and
+  `loggingEnabled`.
+
   ## Examples
 
       {:ok, policy} = UnifiApi.Network.Firewall.create_policy(client, site_id, %{
         name: "Block IoT to LAN",
         enabled: true,
-        action: "BLOCK",
+        action: %{type: "BLOCK"},
         source: %{zoneId: iot_zone_id},
-        destination: %{zoneId: lan_zone_id}
+        destination: %{zoneId: lan_zone_id},
+        ipProtocolScope: %{ipVersion: "IPV4_AND_IPV6"},
+        loggingEnabled: false
       })
   """
   @spec create_policy(Req.Request.t(), String.t(), map()) ::
@@ -201,6 +213,78 @@ defmodule UnifiApi.Network.Firewall do
       "#{prefix(client)}/v1/sites/#{id!(site_id)}/firewall/policies/#{id!(policy_id)}",
       body
     )
+  end
+
+  @doc """
+  Partially updates a firewall policy.
+
+  Supported fields: `loggingEnabled`, `reportFlowEnabled`.
+
+  ## Examples
+
+      {:ok, _} = UnifiApi.Network.Firewall.patch_policy(client, site_id, policy_id, %{
+        loggingEnabled: true
+      })
+  """
+  @spec patch_policy(Req.Request.t(), String.t(), String.t(), map()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def patch_policy(client, site_id, policy_id, body) do
+    Client.patch(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/firewall/policies/#{id!(policy_id)}",
+      body
+    )
+  end
+
+  @doc """
+  Gets the user-defined policy ordering between a source and destination zone.
+
+  ## Examples
+
+      {:ok, ordering} =
+        UnifiApi.Network.Firewall.get_policy_ordering(client, site_id, src_zone_id, dst_zone_id)
+
+      ordering["orderedFirewallPolicyIds"]["beforeSystemDefined"]
+  """
+  @spec get_policy_ordering(Req.Request.t(), String.t(), String.t(), String.t()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def get_policy_ordering(client, site_id, source_zone_id, destination_zone_id) do
+    Client.get(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/firewall/policies/ordering",
+      params: ordering_params(source_zone_id, destination_zone_id)
+    )
+  end
+
+  @doc """
+  Reorders user-defined policies between a source and destination zone.
+
+  ## Examples
+
+      {:ok, _} =
+        UnifiApi.Network.Firewall.update_policy_ordering(client, site_id, src, dst, %{
+          orderedFirewallPolicyIds: %{
+            beforeSystemDefined: [policy_a, policy_b],
+            afterSystemDefined: []
+          }
+        })
+  """
+  @spec update_policy_ordering(Req.Request.t(), String.t(), String.t(), String.t(), map()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def update_policy_ordering(client, site_id, source_zone_id, destination_zone_id, body) do
+    Client.put(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/firewall/policies/ordering",
+      body,
+      params: ordering_params(source_zone_id, destination_zone_id)
+    )
+  end
+
+  defp ordering_params(source_zone_id, destination_zone_id) do
+    [
+      sourceFirewallZoneId: id!(source_zone_id),
+      destinationFirewallZoneId: id!(destination_zone_id)
+    ]
   end
 
   @doc """

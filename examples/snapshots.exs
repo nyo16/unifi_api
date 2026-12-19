@@ -8,7 +8,7 @@
 #   UNIFI_API_KEY=your-api-key \
 #   elixir examples/snapshots.exs
 
-Mix.install([{:unifi_api, "~> 0.3"}])
+Mix.install([{:unifi_api, "~> 0.5"}])
 
 base_url = System.fetch_env!("UNIFI_BASE_URL")
 api_key = System.fetch_env!("UNIFI_API_KEY")

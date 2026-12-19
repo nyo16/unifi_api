@@ -3,7 +3,13 @@ defmodule UnifiApi.Network.Clients do
   UniFi Network API — connected clients.
 
   Lists currently connected clients with their connection type, IP address,
-  and other details.
+  and other details, and executes client actions (guest authorization).
+
+  Endpoints:
+
+    * `GET /v1/sites/{siteId}/clients`
+    * `GET /v1/sites/{siteId}/clients/{clientId}`
+    * `POST /v1/sites/{siteId}/clients/{clientId}/actions`
   """
 
   use UnifiApi.Resource, api: :network
@@ -78,5 +84,49 @@ defmodule UnifiApi.Network.Clients do
   @spec stream(Req.Request.t(), String.t(), keyword()) :: Enumerable.t()
   def stream(client, site_id, opts \\ []) do
     Client.stream(client, "#{prefix(client)}/v1/sites/#{id!(site_id)}/clients", opts)
+  end
+
+  @doc """
+  Gets a specific connected client by ID.
+
+  ## Examples
+
+      {:ok, c} = UnifiApi.Network.Clients.get(client, site_id, client_id)
+      c["type"] # => "WIRELESS"
+  """
+  @spec get(Req.Request.t(), String.t(), String.t()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def get(client, site_id, client_id) do
+    Client.get(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/clients/#{id!(client_id)}"
+    )
+  end
+
+  @doc """
+  Executes an action on a connected client.
+
+  The body's `action` selects the action:
+
+    * `"AUTHORIZE_GUEST_ACCESS"` — authorize a guest; optional
+      `timeLimitMinutes`, `dataUsageLimitMBytes`, `rxRateLimitKbps`,
+      `txRateLimitKbps`
+    * `"UNAUTHORIZE_GUEST_ACCESS"` — revoke a guest's authorization
+
+  ## Examples
+
+      {:ok, _} = UnifiApi.Network.Clients.execute_action(client, site_id, client_id, %{
+        action: "AUTHORIZE_GUEST_ACCESS",
+        timeLimitMinutes: 60
+      })
+  """
+  @spec execute_action(Req.Request.t(), String.t(), String.t(), map()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def execute_action(client, site_id, client_id, body) do
+    Client.post(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/clients/#{id!(client_id)}/actions",
+      body
+    )
   end
 end

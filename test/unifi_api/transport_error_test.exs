@@ -213,9 +213,18 @@ defmodule UnifiApi.TransportErrorTest do
       client =
         test_client(fn conn ->
           case Agent.get_and_update(agent, fn v -> {v, v + 1} end) do
-            # Full page → the stream advances the cursor to 5 and fetches again.
-            0 -> Req.Test.json(conn, Enum.map(1..5, &%{"id" => &1}))
-            _ -> Req.Test.transport_error(conn, :closed)
+            # 5 of 100 items → the stream advances the cursor to 5 and fetches again.
+            0 ->
+              Req.Test.json(conn, %{
+                "offset" => 0,
+                "limit" => 5,
+                "count" => 5,
+                "totalCount" => 100,
+                "data" => Enum.map(1..5, &%{"id" => &1})
+              })
+
+            _ ->
+              Req.Test.transport_error(conn, :closed)
           end
         end)
 

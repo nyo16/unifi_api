@@ -10,11 +10,14 @@ defmodule UnifiApi do
       # Using explicit options
       client = UnifiApi.new(base_url: "https://192.168.0.1", api_key: "my-key")
 
-      # Network API
-      {:ok, sites} = UnifiApi.Network.Sites.list(client)
-      {:ok, devices} = UnifiApi.Network.Devices.list(client, "site-uuid")
+      # Network API — list endpoints return one page inside an envelope
+      {:ok, %{"data" => sites, "totalCount" => _}} = UnifiApi.Network.Sites.list(client)
+      {:ok, %{"data" => devices}} = UnifiApi.Network.Devices.list(client, "site-uuid")
 
-      # Protect API
+      # …or walk every page lazily
+      all_devices = UnifiApi.Network.Devices.stream(client, "site-uuid") |> Enum.to_list()
+
+      # Protect API — list endpoints return a bare list of everything
       {:ok, cameras} = UnifiApi.Protect.Cameras.list(client)
 
   ## Configuration
