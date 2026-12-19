@@ -58,15 +58,18 @@ defmodule UnifiApi.Network.DNS do
       # A record
       {:ok, _} = UnifiApi.Network.DNS.create(client, site_id, %{
         type: "A_RECORD",
-        name: "app.local",
-        value: "192.168.1.50"
+        enabled: true,
+        domain: "app.local",
+        ipv4Address: "192.168.1.50",
+        ttlSeconds: 3600
       })
 
       # CNAME record
       {:ok, _} = UnifiApi.Network.DNS.create(client, site_id, %{
         type: "CNAME_RECORD",
-        name: "www.local",
-        value: "app.local"
+        enabled: true,
+        domain: "www.local",
+        targetDomain: "app.local"
       })
   """
   @spec create(Req.Request.t(), String.t(), map()) :: {:ok, term()} | {:error, UnifiApi.Error.t()}

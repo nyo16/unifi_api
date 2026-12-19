@@ -9,19 +9,24 @@ defmodule UnifiApi.Network.Sites do
   use UnifiApi.Resource, api: :network
 
   @doc """
-  Lists all sites on the controller.
+  Lists one page of sites on the controller.
+
+  Returns the integration API's page envelope; use `stream/2` to walk
+  every page, or `find_by_name/2` / `find_by_internal_reference/2` to
+  resolve one site.
 
   ## Options
 
-  Supports pagination: `:offset`, `:limit`, `:filter`.
+  Supports pagination: `:offset`, `:limit` (default 25, max 200), `:filter`.
 
   ## Examples
 
-      {:ok, sites} = UnifiApi.Network.Sites.list(client)
-      # => [%{"id" => "abc-123", "name" => "Default", "internalReference" => "default"}]
+      {:ok, page} = UnifiApi.Network.Sites.list(client)
+      # => %{"offset" => 0, "limit" => 25, "count" => 1, "totalCount" => 1,
+      #      "data" => [%{"id" => "abc-123", "name" => "Default", "internalReference" => "default"}]}
 
       # Get the default site ID
-      {:ok, [site | _]} = UnifiApi.Network.Sites.list(client)
+      {:ok, %{"data" => [site | _]}} = UnifiApi.Network.Sites.list(client)
       site_id = site["id"]
   """
   @spec list(Req.Request.t(), keyword()) :: {:ok, term()} | {:error, UnifiApi.Error.t()}
@@ -105,12 +110,29 @@ defmodule UnifiApi.Network.Sites do
     find_by(client, "internalReference", ref)
   end
 
+  # Walks every page lazily and stops at the first match. A mid-stream
+  # failure surfaces as the stream's `{:error, %StreamError{}, offset}`
+  # tail, which is unwrapped to the umbrella error that caused it so a
+  # failed request is never reported as `:not_found`.
   defp find_by(client, field, value) do
-    with {:ok, sites} <- list(client) do
-      case Enum.find(sites, &(Map.get(&1, field) == value)) do
-        nil -> {:error, :not_found}
-        site -> {:ok, site}
-      end
+    client
+    |> stream()
+    |> Enum.find(fn
+      {:error, _error, _offset} -> true
+      site -> Map.get(site, field) == value
+    end)
+    |> case do
+      nil ->
+        {:error, :not_found}
+
+      {:error, %UnifiApi.StreamError{reason: %{__exception__: true} = cause}, _} ->
+        {:error, cause}
+
+      {:error, error, _offset} ->
+        {:error, error}
+
+      site ->
+        {:ok, site}
     end
   end
 end

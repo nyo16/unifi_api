@@ -2,7 +2,10 @@ defmodule UnifiApi.Network.Wifi do
   @moduledoc """
   UniFi Network API — WiFi broadcasts.
 
-  Lists WiFi SSID configurations on a site.
+  Manages WiFi SSID configurations on a site.
+
+  Endpoints: `GET|POST /v1/sites/{siteId}/wifi/broadcasts` and
+  `GET|PUT|DELETE /v1/sites/{siteId}/wifi/broadcasts/{wifiBroadcastId}`.
   """
 
   use UnifiApi.Resource, api: :network
@@ -75,6 +78,81 @@ defmodule UnifiApi.Network.Wifi do
     Client.stream(
       client,
       "#{prefix(client)}/v1/sites/#{id!(site_id)}/wifi/broadcasts",
+      opts
+    )
+  end
+
+  @doc """
+  Gets a specific WiFi broadcast.
+
+  ## Examples
+
+      {:ok, ssid} = UnifiApi.Network.Wifi.get(client, site_id, broadcast_id)
+      ssid["name"] # => "Home"
+  """
+  @spec get(Req.Request.t(), String.t(), String.t()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def get(client, site_id, broadcast_id) do
+    Client.get(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/wifi/broadcasts/#{id!(broadcast_id)}"
+    )
+  end
+
+  @doc """
+  Creates a WiFi broadcast.
+
+  ## Examples
+
+      {:ok, ssid} = UnifiApi.Network.Wifi.create(client, site_id, %{
+        type: "STANDARD",
+        name: "Guest",
+        enabled: true
+      })
+  """
+  @spec create(Req.Request.t(), String.t(), map()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def create(client, site_id, body) do
+    Client.post(client, "#{prefix(client)}/v1/sites/#{id!(site_id)}/wifi/broadcasts", body)
+  end
+
+  @doc """
+  Updates (replaces) a WiFi broadcast.
+
+  ## Examples
+
+      {:ok, _} = UnifiApi.Network.Wifi.update(client, site_id, broadcast_id, %{
+        type: "STANDARD",
+        name: "Guest",
+        enabled: false
+      })
+  """
+  @spec update(Req.Request.t(), String.t(), String.t(), map()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def update(client, site_id, broadcast_id, body) do
+    Client.put(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/wifi/broadcasts/#{id!(broadcast_id)}",
+      body
+    )
+  end
+
+  @doc """
+  Deletes a WiFi broadcast.
+
+  Pass `params: [force: true]` to delete even if the broadcast is referenced.
+
+  ## Examples
+
+      {:ok, _} = UnifiApi.Network.Wifi.delete(client, site_id, broadcast_id)
+      {:ok, _} = UnifiApi.Network.Wifi.delete(client, site_id, broadcast_id, params: [force: true])
+  """
+  @spec delete(Req.Request.t(), String.t(), String.t(), keyword()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def delete(client, site_id, broadcast_id, opts \\ []) do
+    Client.delete(
+      client,
+      "#{prefix(client)}/v1/sites/#{id!(site_id)}/wifi/broadcasts/#{id!(broadcast_id)}",
       opts
     )
   end

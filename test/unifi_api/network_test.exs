@@ -21,6 +21,8 @@ defmodule UnifiApi.NetworkTest do
     end)
   end
 
+  # Two pages of the integration API's list envelope: ids 1-2 at offset 0,
+  # id 3 at offset 2, `totalCount` 3.
   defp stream_client(path) do
     test_client(fn conn ->
       assert conn.request_path == "/proxy/network/integration#{path}"
@@ -32,7 +34,13 @@ defmodule UnifiApi.NetworkTest do
           do: [%{"id" => 1}, %{"id" => 2}],
           else: [%{"id" => 3}]
 
-      Req.Test.json(conn, items)
+      Req.Test.json(conn, %{
+        "offset" => offset,
+        "limit" => String.to_integer(params["limit"] || "25"),
+        "count" => length(items),
+        "totalCount" => 3,
+        "data" => items
+      })
     end)
   end
 
@@ -300,9 +308,16 @@ defmodule UnifiApi.NetworkTest do
                UnifiApi.Network.Hotspot.create_vouchers(client, @site, %{count: 5})
     end
 
-    test "delete_vouchers/3" do
-      client = assert_request("DELETE", "/v1/sites/#{@site}/hotspot/vouchers")
-      assert {:ok, _} = UnifiApi.Network.Hotspot.delete_vouchers(client, @site)
+    test "delete_vouchers/3 sends the required filter" do
+      client =
+        assert_request("DELETE", "/v1/sites/#{@site}/hotspot/vouchers", fn conn ->
+          assert Plug.Conn.fetch_query_params(conn).query_params == %{
+                   "filter" => "expired.eq(true)"
+                 }
+        end)
+
+      assert {:ok, _} =
+               UnifiApi.Network.Hotspot.delete_vouchers(client, @site, "expired.eq(true)")
     end
 
     test "delete_voucher/3" do

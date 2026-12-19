@@ -10,7 +10,7 @@
 # For Cloud Key controllers, set:
 #   UNIFI_NETWORK_PATH=/integration
 
-Mix.install([{:unifi_api, "~> 0.3"}])
+Mix.install([{:unifi_api, "~> 0.5"}])
 
 base_url = System.fetch_env!("UNIFI_BASE_URL")
 api_key = System.fetch_env!("UNIFI_API_KEY")
@@ -23,7 +23,7 @@ client = UnifiApi.new(base_url: base_url, api_key: api_key, verify_ssl: false)
 {:ok, info} = UnifiApi.Network.Info.get_info(client)
 IO.puts("Controller version: #{info["applicationVersion"]}")
 
-{:ok, sites} = UnifiApi.Network.Sites.list(client)
+sites = UnifiApi.Network.Sites.stream(client, raise_errors: true) |> Enum.to_list()
 IO.puts("\nSites (#{length(sites)}):")
 UnifiApi.Formatter.sites(sites)
 

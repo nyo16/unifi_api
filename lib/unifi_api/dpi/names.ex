@@ -4,19 +4,28 @@ defmodule UnifiApi.DPI.Names do
   category and application names.
 
   Lifted out of `UnifiApi.Network.DPI` so it can be used without an
-  HTTP client (the original wrapped it in the same module despite
-  being a pure data transform). The legacy
-  `UnifiApi.Network.DPI.with_names/2` is preserved as a thin delegation
-  for v0.4.x to avoid a breaking change for callers who imported it
-  from that module; switch your alias to `UnifiApi.DPI.Names` when you
-  bump the dep — the function will be dropped from `Network.DPI` in
-  v0.5.0.
+  HTTP client. The `Network.DPI.with_names/2` delegation was
+  removed in v0.5.0.
 
   ## Quick start
 
+  The category / application lists come from the paginated integration
+  API, and the application list runs to thousands of entries — a single
+  `list_dpi_applications/2` call returns one page (25 by default) inside
+  the page envelope. Collect every page with the streams instead;
+  `raise_errors: true` keeps a mid-stream failure from ending up in the
+  list as an `{:error, _, _}` tuple:
+
       # Once per session — these don't change often, cache them:
-      {:ok, categories} = UnifiApi.Network.Resources.list_dpi_categories(client)
-      {:ok, applications} = UnifiApi.Network.Resources.list_dpi_applications(client)
+      categories =
+        client
+        |> UnifiApi.Network.Resources.stream_dpi_categories(raise_errors: true)
+        |> Enum.to_list()
+
+      applications =
+        client
+        |> UnifiApi.Network.Resources.stream_dpi_applications(raise_errors: true)
+        |> Enum.to_list()
 
       # Then on every poll:
       {:ok, dpi} = UnifiApi.Network.DPI.by_site(authed, "default")
@@ -36,10 +45,10 @@ defmodule UnifiApi.DPI.Names do
 
   ## Options
 
-    * `:categories` — list of `%{"id" => int, "name" => str}` from
-      `Resources.list_dpi_categories/1`. Required.
-    * `:applications` — list of `%{"id" => int, "name" => str}` from
-      `Resources.list_dpi_applications/1`. Required.
+    * `:categories` — list of `%{"id" => int, "name" => str}` items, as
+      yielded by `Resources.stream_dpi_categories/2`. Required.
+    * `:applications` — list of `%{"id" => int, "name" => str}` items, as
+      yielded by `Resources.stream_dpi_applications/2`. Required.
   """
 
   @doc """

@@ -8,7 +8,7 @@
 #   UNIFI_API_KEY=your-api-key \
 #   elixir examples/dashboard.exs
 
-Mix.install([{:unifi_api, "~> 0.3"}])
+Mix.install([{:unifi_api, "~> 0.5"}])
 
 base_url = System.fetch_env!("UNIFI_BASE_URL")
 api_key = System.fetch_env!("UNIFI_API_KEY")
@@ -42,8 +42,8 @@ sites_data =
       },
       devices: %{
         total: length(devices),
-        connected: Enum.count(devices, &(&1["state"] == "CONNECTED")),
-        disconnected: Enum.count(devices, &(&1["state"] == "DISCONNECTED"))
+        online: Enum.count(devices, &(&1["state"] == "ONLINE")),
+        offline: Enum.count(devices, &(&1["state"] == "OFFLINE"))
       },
       networks:
         UnifiApi.Network.Networks.stream(client, sid)

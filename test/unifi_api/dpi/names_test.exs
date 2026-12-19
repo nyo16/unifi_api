@@ -227,12 +227,5 @@ defmodule UnifiApi.DPI.NamesTest do
 
       assert_raise FunctionClauseError, fn -> apply(Names, :with_names, args) end
     end
-
-    test "is byte-identical to the deprecated Network.DPI.with_names/2 delegation" do
-      opts = [categories: @categories, applications: @applications]
-
-      assert Names.with_names(site_dpi(), opts) ==
-               UnifiApi.Network.DPI.with_names(site_dpi(), opts)
-    end
   end
 end

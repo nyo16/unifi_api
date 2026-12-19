@@ -77,7 +77,10 @@ defmodule UnifiApi.Protect.Cameras do
 
   ## Options
 
-    * `:high_quality` — request a high-quality snapshot (boolean)
+    * `:high_quality` — force a 1080p-or-higher snapshot (boolean,
+      query `highQuality`)
+    * `:channel` — `"main"` (default) or `"package"`, the latter only for
+      cameras with `hasPackageCamera: true` (query `channel`)
 
   ## Examples
 
@@ -87,11 +90,107 @@ defmodule UnifiApi.Protect.Cameras do
 
       # High quality
       {:ok, jpeg} = UnifiApi.Protect.Cameras.snapshot(client, camera_id, high_quality: true)
+
+      # Package camera
+      {:ok, jpeg} = UnifiApi.Protect.Cameras.snapshot(client, camera_id, channel: "package")
   """
   @spec snapshot(Req.Request.t(), String.t(), keyword()) ::
           {:ok, binary()} | {:error, UnifiApi.Error.t()}
   def snapshot(client, id, opts \\ []) do
-    Client.get_raw(client, "#{prefix(client)}/v1/cameras/#{id!(id)}/snapshot", opts)
+    {channel, opts} = Keyword.pop(opts, :channel)
+    params = maybe_param(Keyword.get(opts, :params, []), :channel, channel)
+
+    Client.get_raw(
+      client,
+      "#{prefix(client)}/v1/cameras/#{id!(id)}/snapshot",
+      Keyword.put(opts, :params, params)
+    )
+  end
+
+  @doc """
+  Returns the existing RTSPS stream URLs for a camera
+  (`GET /v1/cameras/{id}/rtsps-stream`).
+
+  ## Examples
+
+      {:ok, streams} = UnifiApi.Protect.Cameras.get_rtsps_streams(client, camera_id)
+      streams["high"] # => "rtsps://192.168.1.1:7441/..."
+  """
+  @spec get_rtsps_streams(Req.Request.t(), String.t()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def get_rtsps_streams(client, id) do
+    Client.get(client, "#{prefix(client)}/v1/cameras/#{id!(id)}/rtsps-stream")
+  end
+
+  @doc """
+  Creates RTSPS streams for the given quality levels
+  (`POST /v1/cameras/{id}/rtsps-stream`).
+
+  `qualities` is a non-empty list of `"high"`, `"medium"`, `"low"` or
+  `"package"` (`"package"` only on cameras with `hasPackageCamera: true`).
+
+  ## Examples
+
+      {:ok, streams} =
+        UnifiApi.Protect.Cameras.create_rtsps_streams(client, camera_id, ["high", "low"])
+  """
+  @spec create_rtsps_streams(Req.Request.t(), String.t(), [String.t(), ...]) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def create_rtsps_streams(client, id, [_ | _] = qualities) do
+    Client.post(client, "#{prefix(client)}/v1/cameras/#{id!(id)}/rtsps-stream", %{
+      qualities: qualities
+    })
+  end
+
+  @doc """
+  Removes RTSPS streams for the given quality levels
+  (`DELETE /v1/cameras/{id}/rtsps-stream`).
+
+  `qualities` is a non-empty list; each value is sent as its own
+  `qualities=` query parameter.
+
+  ## Examples
+
+      {:ok, _} = UnifiApi.Protect.Cameras.delete_rtsps_streams(client, camera_id, ["high"])
+  """
+  @spec delete_rtsps_streams(Req.Request.t(), String.t(), [String.t(), ...]) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def delete_rtsps_streams(client, id, [_ | _] = qualities) do
+    Client.delete(client, "#{prefix(client)}/v1/cameras/#{id!(id)}/rtsps-stream",
+      params: Enum.map(qualities, &{:qualities, &1})
+    )
+  end
+
+  @doc """
+  Creates a talkback session for a camera's speaker
+  (`POST /v1/cameras/{id}/talkback-session`). The response carries the
+  stream URL, codec, sampling rate and bits per sample to use.
+
+  ## Examples
+
+      {:ok, session} = UnifiApi.Protect.Cameras.create_talkback_session(client, camera_id)
+  """
+  @spec create_talkback_session(Req.Request.t(), String.t()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def create_talkback_session(client, id) do
+    Client.post(client, "#{prefix(client)}/v1/cameras/#{id!(id)}/talkback-session", %{})
+  end
+
+  @doc """
+  **IRREVERSIBLE.** Permanently disables the camera's microphone
+  (`POST /v1/cameras/{id}/disable-mic-permanently`).
+
+  Once disabled the microphone **cannot be re-enabled** through the API or
+  the Protect UI. Never call this speculatively or from a retry loop.
+
+  ## Examples
+
+      {:ok, camera} = UnifiApi.Protect.Cameras.disable_mic_permanently(client, camera_id)
+  """
+  @spec disable_mic_permanently(Req.Request.t(), String.t()) ::
+          {:ok, term()} | {:error, UnifiApi.Error.t()}
+  def disable_mic_permanently(client, id) do
+    Client.post(client, "#{prefix(client)}/v1/cameras/#{id!(id)}/disable-mic-permanently", %{})
   end
 
   @doc """

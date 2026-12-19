@@ -5,7 +5,7 @@
 [![HexDocs](https://img.shields.io/badge/hex-docs-blue.svg)](https://hexdocs.pm/unifi_api)
 [![License](https://img.shields.io/hexpm/l/unifi_api.svg)](https://github.com/nyo16/unifi_api/blob/master/LICENSE)
 
-Elixir HTTP client for **UniFi Dream Machine** APIs, covering both the **Network API** (v10.1.84) and the **Protect API** (v6.2.88). Built on [Req](https://hexdocs.pm/req).
+Elixir HTTP client for **UniFi Dream Machine** APIs, covering the **Network API** (v11.1.61) and the **Protect API** (v7.4.119) — every endpoint in both official OpenAPI specs, including Protect's WebSocket subscriptions. Built on [Req](https://hexdocs.pm/req).
 
 ## Installation
 
@@ -14,7 +14,7 @@ Add `unifi_api` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:unifi_api, "~> 0.4.0"}
+    {:unifi_api, "~> 0.5.0"}
   ]
 end
 ```
@@ -163,15 +163,16 @@ client = UnifiApi.new(base_url: "https://192.168.1.1", api_key: "my-key")
 
 # Check the controller version
 {:ok, info} = UnifiApi.Network.Info.get_info(client)
-# => {:ok, %{"applicationVersion" => "10.1.84"}}
+# => {:ok, %{"applicationVersion" => "11.1.61"}}
 
-# List all sites
-{:ok, sites} = UnifiApi.Network.Sites.list(client)
+# Every site, across all pages
+sites = UnifiApi.Network.Sites.stream(client) |> Enum.to_list()
 
-# List devices on a site
-{:ok, devices} = UnifiApi.Network.Devices.list(client, "site-uuid")
+# One page of devices on a site, inside the page envelope
+{:ok, %{"data" => devices, "totalCount" => total}} =
+  UnifiApi.Network.Devices.list(client, "site-uuid")
 
-# List Protect cameras
+# List Protect cameras (Protect lists are a bare list of everything)
 {:ok, cameras} = UnifiApi.Protect.Cameras.list(client)
 ```
 
@@ -205,11 +206,21 @@ UnifiApi.Protect.Events.list(authed,
 
 All Network API functions require a `site_id` (except `Info`, `Resources.list_dpi_categories/2`, `Resources.list_dpi_applications/2`, `Resources.list_countries/2`, and `Devices.list_pending/2`).
 
+Every Network `list*` function returns **one page** wrapped in the API's
+page envelope — `%{"offset" => 0, "limit" => 25, "count" => n,
+"totalCount" => total, "data" => [...]}` — and accepts `:offset`,
+`:limit` (default 25, max 200) and `:filter`. Its `stream*` sibling walks
+every page and yields the items themselves (see
+[Streaming & Pagination](#streaming--pagination)).
+
 ### Sites
 
 ```elixir
-{:ok, sites} = UnifiApi.Network.Sites.list(client)
-# => {:ok, [%{"id" => "abc-123", "name" => "Default", "internalReference" => "default"}]}
+{:ok, %{"data" => sites}} = UnifiApi.Network.Sites.list(client)
+# sites => [%{"id" => "abc-123", "name" => "Default", "internalReference" => "default"}]
+
+# Every site, every page
+UnifiApi.Network.Sites.stream(client) |> Enum.to_list()
 ```
 
 ### Devices
@@ -225,13 +236,20 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 {:ok, stats} = UnifiApi.Network.Devices.get_statistics(client, site_id, device_id)
 
 # Adopt a new device
-{:ok, _} = UnifiApi.Network.Devices.adopt(client, site_id, %{mac: "aa:bb:cc:dd:ee:ff"})
+{:ok, _} =
+  UnifiApi.Network.Devices.adopt(client, site_id, %{
+    macAddress: "aa:bb:cc:dd:ee:ff",
+    ignoreDeviceLimit: false
+  })
 
-# Execute a device action (restart, locate, etc.)
-{:ok, _} = UnifiApi.Network.Devices.execute_action(client, site_id, device_id, %{action: "restart"})
+# Restart a device (RESTART is the only device action the API defines)
+{:ok, _} = UnifiApi.Network.Devices.execute_action(client, site_id, device_id, %{action: "RESTART"})
 
-# Execute a port action (PoE cycle, etc.)
-{:ok, _} = UnifiApi.Network.Devices.execute_port_action(client, site_id, device_id, 3, %{action: "cycle"})
+# PoE power-cycle port 3
+{:ok, _} =
+  UnifiApi.Network.Devices.execute_port_action(client, site_id, device_id, 3, %{
+    action: "POWER_CYCLE"
+  })
 
 # Remove a device
 {:ok, _} = UnifiApi.Network.Devices.remove(client, site_id, device_id)
@@ -244,8 +262,18 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 
 ```elixir
 # List connected clients
-{:ok, clients} = UnifiApi.Network.Clients.list(client, site_id)
+{:ok, %{"data" => clients}} = UnifiApi.Network.Clients.list(client, site_id)
 # Each client has: type (WIRED/WIRELESS/VPN/TELEPORT), id, name, connectedAt, ipAddress, access
+
+# One client's details
+{:ok, c} = UnifiApi.Network.Clients.get(client, site_id, client_id)
+
+# Guest access: AUTHORIZE_GUEST_ACCESS (with optional limits) / UNAUTHORIZE_GUEST_ACCESS
+{:ok, _} =
+  UnifiApi.Network.Clients.execute_action(client, site_id, client_id, %{
+    action: "AUTHORIZE_GUEST_ACCESS",
+    timeLimitMinutes: 60
+  })
 ```
 
 ### Networks
@@ -257,25 +285,42 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 # Get a specific network
 {:ok, network} = UnifiApi.Network.Networks.get(client, site_id, network_id)
 
-# Create a network
+# Create a network — `management` (GATEWAY | SWITCH | UNMANAGED) decides
+# which further fields are required
 {:ok, network} = UnifiApi.Network.Networks.create(client, site_id, %{
+  management: "UNMANAGED",
   name: "Guest VLAN",
-  vlanId: 100
+  vlanId: 100,
+  enabled: true
 })
 
 # Update a network
 {:ok, _} = UnifiApi.Network.Networks.update(client, site_id, network_id, %{name: "New Name"})
 
-# Delete a network
+# What references this network (WiFi, firewall zones, …)?
+{:ok, refs} = UnifiApi.Network.Networks.get_references(client, site_id, network_id)
+
+# Delete a network (the API also takes an optional `force` query param)
 {:ok, _} = UnifiApi.Network.Networks.delete(client, site_id, network_id)
+{:ok, _} = UnifiApi.Network.Networks.delete(client, site_id, network_id, params: [force: true])
 ```
 
 ### WiFi
 
 ```elixir
 # List WiFi broadcasts (SSIDs)
-{:ok, ssids} = UnifiApi.Network.Wifi.list(client, site_id)
+{:ok, %{"data" => ssids}} = UnifiApi.Network.Wifi.list(client, site_id)
+
+# Full CRUD
+{:ok, ssid} = UnifiApi.Network.Wifi.get(client, site_id, broadcast_id)
+{:ok, ssid} = UnifiApi.Network.Wifi.create(client, site_id, broadcast)
+{:ok, _} = UnifiApi.Network.Wifi.update(client, site_id, broadcast_id, broadcast)
+{:ok, _} = UnifiApi.Network.Wifi.delete(client, site_id, broadcast_id, params: [force: true])
 ```
+
+The create / update body is the full broadcast configuration (security,
+network, device filter, rate limits, …); see the `UnifiApi.Network.Wifi`
+docs for the required fields.
 
 ### Firewall
 
@@ -288,24 +333,38 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 {:ok, _} = UnifiApi.Network.Firewall.delete_zone(client, site_id, zone_id)
 
 # --- Policies ---
-{:ok, policies} = UnifiApi.Network.Firewall.list_policies(client, site_id)
+{:ok, %{"data" => policies}} = UnifiApi.Network.Firewall.list_policies(client, site_id)
 {:ok, policy} = UnifiApi.Network.Firewall.get_policy(client, site_id, policy_id)
 {:ok, policy} = UnifiApi.Network.Firewall.create_policy(client, site_id, %{
   name: "Block IoT to LAN",
   enabled: true,
-  action: "BLOCK",
+  action: %{type: "BLOCK"},
   source: %{zoneId: iot_zone_id},
-  destination: %{zoneId: lan_zone_id}
+  destination: %{zoneId: lan_zone_id},
+  ipProtocolScope: %{ipVersion: "IPV4_AND_IPV6"},
+  loggingEnabled: false
 })
-{:ok, _} = UnifiApi.Network.Firewall.update_policy(client, site_id, policy_id, %{enabled: false})
+
+# PUT replaces the whole policy; PATCH changes only loggingEnabled / reportFlowEnabled
+{:ok, _} = UnifiApi.Network.Firewall.update_policy(client, site_id, policy_id, full_policy)
+{:ok, _} = UnifiApi.Network.Firewall.patch_policy(client, site_id, policy_id, %{loggingEnabled: true})
 {:ok, _} = UnifiApi.Network.Firewall.delete_policy(client, site_id, policy_id)
+
+# --- Ordering of user-defined policies between two zones ---
+{:ok, ordering} =
+  UnifiApi.Network.Firewall.get_policy_ordering(client, site_id, iot_zone_id, lan_zone_id)
+
+{:ok, _} =
+  UnifiApi.Network.Firewall.update_policy_ordering(client, site_id, iot_zone_id, lan_zone_id, %{
+    orderedFirewallPolicyIds: %{beforeSystemDefined: [p1, p2], afterSystemDefined: []}
+  })
 ```
 
 ### Hotspot Vouchers
 
 ```elixir
-# List all vouchers
-{:ok, vouchers} = UnifiApi.Network.Hotspot.list_vouchers(client, site_id)
+# List vouchers (one page — up to 1000 per page for vouchers)
+{:ok, %{"data" => vouchers}} = UnifiApi.Network.Hotspot.list_vouchers(client, site_id)
 
 # Get a specific voucher
 {:ok, voucher} = UnifiApi.Network.Hotspot.get_voucher(client, site_id, voucher_id)
@@ -324,8 +383,24 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 # Delete a specific voucher
 {:ok, _} = UnifiApi.Network.Hotspot.delete_voucher(client, site_id, voucher_id)
 
-# Delete all vouchers
-{:ok, _} = UnifiApi.Network.Hotspot.delete_vouchers(client, site_id)
+# Bulk delete — the filter is required and selects which vouchers go
+{:ok, _} = UnifiApi.Network.Hotspot.delete_vouchers(client, site_id, "expired.eq(true)")
+```
+
+### Hotspot Guests
+
+```elixir
+{:ok, %{"data" => guests}} = UnifiApi.Network.Hotspot.list_guests(client, site_id)
+UnifiApi.Network.Hotspot.stream_guests(client, site_id) |> Enum.to_list()
+{:ok, guest} = UnifiApi.Network.Hotspot.get_guest(client, site_id, guest_id)
+
+# End guest access — one guest, or every guest matching a (required) filter
+{:ok, _} = UnifiApi.Network.Hotspot.unauthorize_guest(client, site_id, guest_id)
+{:ok, _} = UnifiApi.Network.Hotspot.unauthorize_guests(client, site_id, "guestDetails.roomNumber.eq('101')")
+
+# Personal WiFi passwords
+{:ok, _} = UnifiApi.Network.Hotspot.issue_personal_wifi_password(client, site_id, guest_id)
+{:ok, _} = UnifiApi.Network.Hotspot.revoke_personal_wifi_password(client, site_id, guest_id)
 ```
 
 ### ACL Rules
@@ -349,7 +424,7 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 
 # Manage rule ordering
 {:ok, ordering} = UnifiApi.Network.ACL.get_ordering(client, site_id)
-{:ok, _} = UnifiApi.Network.ACL.update_ordering(client, site_id, %{ids: ["rule-1", "rule-2"]})
+{:ok, _} = UnifiApi.Network.ACL.update_ordering(client, site_id, %{orderedAclRuleIds: ["rule-1", "rule-2"]})
 ```
 
 ### DNS Policies
@@ -361,8 +436,10 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 # Create a DNS record
 {:ok, policy} = UnifiApi.Network.DNS.create(client, site_id, %{
   type: "A_RECORD",
-  name: "app.local",
-  value: "192.168.1.50"
+  enabled: true,
+  domain: "app.local",
+  ipv4Address: "192.168.1.50",
+  ttlSeconds: 3600
 })
 
 # Supported types: A_RECORD, AAAA_RECORD, CNAME_RECORD, MX_RECORD,
@@ -372,8 +449,28 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 ### Traffic Matching
 
 ```elixir
-{:ok, lists} = UnifiApi.Network.TrafficMatching.list(client, site_id)
+{:ok, %{"data" => lists}} = UnifiApi.Network.TrafficMatching.list(client, site_id)
 # Types: PORTS, IPV4_ADDRESSES, IPV6_ADDRESSES
+
+{:ok, list} = UnifiApi.Network.TrafficMatching.get(client, site_id, list_id)
+{:ok, list} = UnifiApi.Network.TrafficMatching.create(client, site_id, %{type: "PORTS", name: "Web", items: items})
+{:ok, _} = UnifiApi.Network.TrafficMatching.update(client, site_id, list_id, %{type: "PORTS", name: "Web", items: items})
+{:ok, _} = UnifiApi.Network.TrafficMatching.delete(client, site_id, list_id)
+```
+
+### Switching
+
+Read-only views of link aggregation, MC-LAG and switch stacking.
+
+```elixir
+{:ok, %{"data" => lags}} = UnifiApi.Network.Switching.list_lags(client, site_id)
+{:ok, lag} = UnifiApi.Network.Switching.get_lag(client, site_id, lag_id)
+
+UnifiApi.Network.Switching.stream_mc_lag_domains(client, site_id) |> Enum.to_list()
+{:ok, domain} = UnifiApi.Network.Switching.get_mc_lag_domain(client, site_id, domain_id)
+
+UnifiApi.Network.Switching.stream_switch_stacks(client, site_id) |> Enum.to_list()
+{:ok, stack} = UnifiApi.Network.Switching.get_switch_stack(client, site_id, stack_id)
 ```
 
 ### Supporting Resources
@@ -392,9 +489,9 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 # Device tags
 {:ok, tags} = UnifiApi.Network.Resources.list_device_tags(client, site_id)
 
-# DPI (not site-scoped)
-{:ok, categories} = UnifiApi.Network.Resources.list_dpi_categories(client)
-{:ok, apps} = UnifiApi.Network.Resources.list_dpi_applications(client)
+# DPI (not site-scoped) — thousands of applications, so stream them
+categories = UnifiApi.Network.Resources.stream_dpi_categories(client) |> Enum.to_list()
+apps = UnifiApi.Network.Resources.stream_dpi_applications(client) |> Enum.to_list()
 
 # Countries (not site-scoped)
 {:ok, countries} = UnifiApi.Network.Resources.list_countries(client)
@@ -402,7 +499,14 @@ All Network API functions require a `site_id` (except `Info`, `Resources.list_dp
 
 ## Protect API
 
-Protect endpoints are **not** site-scoped.
+Protect endpoints are **not** site-scoped, and Protect list endpoints are
+**not paginated**: `list/1,2` returns every item as a bare list in one
+response, so there are no Protect `stream` functions.
+
+```elixir
+{:ok, info} = UnifiApi.Protect.Info.get(client)
+# => {:ok, %{"applicationVersion" => "7.4.119", ...}}
+```
 
 ### Cameras
 
@@ -425,13 +529,25 @@ Protect endpoints are **not** site-scoped.
 {:ok, jpeg} = UnifiApi.Protect.Cameras.snapshot(client, camera_id)
 File.write!("snapshot.jpg", jpeg)
 
-# High quality snapshot
+# High quality snapshot; `channel: "package"` reads a doorbell's package camera
 {:ok, jpeg} = UnifiApi.Protect.Cameras.snapshot(client, camera_id, high_quality: true)
+{:ok, jpeg} = UnifiApi.Protect.Cameras.snapshot(client, camera_id, channel: "package")
 
 # PTZ controls
 {:ok, _} = UnifiApi.Protect.Cameras.ptz_goto(client, camera_id, 1)           # Go to preset slot 1
 {:ok, _} = UnifiApi.Protect.Cameras.ptz_patrol_start(client, camera_id, 0)   # Start patrol slot 0
 {:ok, _} = UnifiApi.Protect.Cameras.ptz_patrol_stop(client, camera_id)       # Stop patrol
+
+# RTSPS streams — qualities: "high", "medium", "low", "package"
+{:ok, streams} = UnifiApi.Protect.Cameras.get_rtsps_streams(client, camera_id)
+{:ok, streams} = UnifiApi.Protect.Cameras.create_rtsps_streams(client, camera_id, ["high", "low"])
+{:ok, _} = UnifiApi.Protect.Cameras.delete_rtsps_streams(client, camera_id, ["low"])
+
+# Two-way audio
+{:ok, session} = UnifiApi.Protect.Cameras.create_talkback_session(client, camera_id)
+
+# IRREVERSIBLE — the microphone cannot be re-enabled afterwards
+{:ok, _} = UnifiApi.Protect.Cameras.disable_mic_permanently(client, camera_id)
 ```
 
 ### NVR
@@ -454,6 +570,10 @@ File.write!("snapshot.jpg", jpeg)
 ```elixir
 {:ok, liveviews} = UnifiApi.Protect.Liveviews.list(client)
 # Each has: id, name, isDefault, isGlobal, owner, layout (1-26), slots
+
+{:ok, liveview} = UnifiApi.Protect.Liveviews.get(client, liveview_id)
+{:ok, liveview} = UnifiApi.Protect.Liveviews.create(client, liveview)
+{:ok, _} = UnifiApi.Protect.Liveviews.update(client, liveview_id, %{name: "Lobby"})
 ```
 
 ### Sensors
@@ -478,6 +598,111 @@ File.write!("snapshot.jpg", jpeg)
 {:ok, chimes} = UnifiApi.Protect.Chimes.list(client)
 # Each has: id, name, state, cameraIds, ringSettings
 ```
+
+### Sirens, speakers, relays, alarm hubs
+
+```elixir
+{:ok, sirens} = UnifiApi.Protect.Sirens.list(client)
+{:ok, _} = UnifiApi.Protect.Sirens.play(client, siren_id, %{duration: 10})   # 5 | 10 | 20 | 30 s
+{:ok, _} = UnifiApi.Protect.Sirens.stop(client, siren_id)
+{:ok, _} = UnifiApi.Protect.Sirens.test_sound(client, siren_id, %{volume: 50})
+
+{:ok, speakers} = UnifiApi.Protect.Speakers.list(client)
+{:ok, _} = UnifiApi.Protect.Speakers.test_sound(client, speaker_id, %{volume: 50})
+{:ok, _} = UnifiApi.Protect.Speakers.stop_siren(client, speaker_id)
+
+{:ok, relays} = UnifiApi.Protect.Relays.list(client)
+{:ok, _} = UnifiApi.Protect.Relays.activate_output(client, relay_id, 0, %{state: "on", pulseDuration: 2_000})
+
+{:ok, hubs} = UnifiApi.Protect.AlarmHubs.list(client)
+{:ok, _} = UnifiApi.Protect.AlarmHubs.trigger_output(client, hub_id, 1, %{enable: true, duration: 30})
+```
+
+Each of these modules — and `Fobs`, `Bridges`, `LinkStations` — also has
+`get/2` and `update/3` (PATCH settings such as `name`, `volume`,
+`ledSettings`).
+
+### Arm profiles and the alarm manager
+
+```elixir
+# Built-in arm profiles
+{:ok, profiles} = UnifiApi.Protect.ArmProfiles.list(client)
+{:ok, profile} = UnifiApi.Protect.ArmProfiles.create(client, profile_body)
+{:ok, _} = UnifiApi.Protect.ArmProfiles.set_current(client, profile["id"])
+{:ok, _} = UnifiApi.Protect.ArmProfiles.enable(client)     # arm
+{:ok, _} = UnifiApi.Protect.ArmProfiles.disable(client)    # disarm
+
+# Arm profiles driven by an external system
+{:ok, ext} = UnifiApi.Protect.ExternalArmProfiles.create(client, %{title: "Alarm panel"})
+{:ok, _} = UnifiApi.Protect.ExternalArmProfiles.arm(client, ext["id"])
+{:ok, _} = UnifiApi.Protect.ExternalArmProfiles.disarm(client, ext["id"])
+
+# Trigger alarms configured with a matching webhook trigger id
+{:ok, _} = UnifiApi.Protect.AlarmManager.send_webhook(client, "front-door")
+```
+
+### Users, device assets, point of sale
+
+```elixir
+{:ok, users} = UnifiApi.Protect.Users.list(client)
+{:ok, identity_users} = UnifiApi.Protect.IdentityUsers.list(client)   # /v1/ulp-users
+
+{:ok, files} = UnifiApi.Protect.Files.list(client, "animations")
+{:ok, _} =
+  UnifiApi.Protect.Files.upload(client, "animations", File.read!("ring.gif"),
+    filename: "ring.gif",
+    content_type: "image/gif"
+  )
+
+{:ok, _} =
+  UnifiApi.Protect.POS.ingest_transaction(client, camera_id, %{
+    type: "sale",
+    externalId: "order-1042",
+    amount: 12.5,
+    currency: "USD"
+  })
+```
+
+### Live updates (WebSocket subscriptions)
+
+`UnifiApi.Protect.Subscription` holds one Protect WebSocket open, sends each
+message to a subscriber process as a decoded map, answers pings, and
+reconnects with jittered exponential backoff (1s doubling to 30s). It uses
+the client's `x-api-key` and the client's TLS settings, so `verify_ssl` and
+`cert_fingerprints` pinning apply exactly as they do to HTTP requests.
+
+```elixir
+alias UnifiApi.Protect.Subscription
+
+# Topics: :devices | :events | {:updates, model_keys}
+#   /v1/subscribe/devices, /v1/subscribe/events, /v1/subscribe/updates?modelKeys=camera,event
+{:ok, sub} = Subscription.start_link(client: client, topic: {:updates, ["camera", "event"]})
+
+receive do
+  {:unifi_protect, ^sub, :connected} -> :ok                  # also sent after every reconnect
+  {:unifi_protect, ^sub, {:disconnected, reason}} -> reason  # an attempt failed or the connection dropped
+  {:unifi_protect, ^sub, %{"type" => type, "item" => item}} -> {type, item}  # "add" | "update" | "remove"
+end
+
+:ok = Subscription.stop(sub)
+```
+
+Allowed `model_keys`: `nvr camera chime light viewer speaker bridge sensor
+siren fob relay aiProcessor aiPort linkStation event externalArmProfile`; any
+other key raises `ArgumentError`.
+
+A 401/403 on the upgrade is permanent: the process sends
+`{:disconnected, %UnifiApi.AuthError{}}` and stops with
+`{:shutdown, %UnifiApi.AuthError{}}` instead of retrying. With
+`reconnect: false`, any failure stops it the same way. It also stops when the
+subscriber exits; `child_spec/1` is `restart: :transient`.
+
+Options: `:subscriber` (default: the caller of `start_link/1` — under a
+supervisor pass it explicitly, or start the subscription from the consumer's
+`init/1`), `:name`, `:connect_timeout` (default 5000ms), `:reconnect`
+(default `true`), `:backoff` (`{initial_ms, max_ms}`), and `:transport_opts`.
+For an `https` client built with `finch: MyApp.Finch`, `:transport_opts` is
+required: pass the TLS options configured on that pool.
 
 ## Operational Data (Legacy v1 / v2 API)
 
@@ -608,18 +833,28 @@ end
 
 The legacy DPI endpoints return numeric `cat` and `app` IDs only.
 Combine them with the integration-API category / application lists
-via `UnifiApi.Network.DPI.with_names/2`:
+via `UnifiApi.DPI.Names.with_names/2`. Those lists are paginated (the
+application list runs to thousands of entries), so collect them with the
+streams; `raise_errors: true` keeps a failed page from landing in the
+list as an error tuple:
 
 ```elixir
 # These don't change often — fetch once, reuse:
-{:ok, categories} = UnifiApi.Network.Resources.list_dpi_categories(client)
-{:ok, applications} = UnifiApi.Network.Resources.list_dpi_applications(client)
+categories =
+  client
+  |> UnifiApi.Network.Resources.stream_dpi_categories(raise_errors: true)
+  |> Enum.to_list()
+
+applications =
+  client
+  |> UnifiApi.Network.Resources.stream_dpi_applications(raise_errors: true)
+  |> Enum.to_list()
 
 # Then on every poll:
 {:ok, dpi} = UnifiApi.Network.DPI.by_site(authed, "default")
 
 named =
-  UnifiApi.Network.DPI.with_names(dpi,
+  UnifiApi.DPI.Names.with_names(dpi,
     categories: categories,
     applications: applications
   )
@@ -640,9 +875,15 @@ named
 
 ## Streaming & Pagination
 
-Every list endpoint has a `stream` variant that returns a lazy `Stream` powered by
-`Stream.resource/3`. Pages are fetched on demand — no data is pulled until you
-consume the stream with `Enum` or `Stream` functions.
+Every paginated list endpoint has a `stream` variant that returns a lazy
+`Stream` powered by `Stream.resource/3`. Pages are fetched on demand — no data
+is pulled until you consume the stream with `Enum` or `Stream` functions.
+
+Integration-API streams unwrap the page envelope and yield the `"data"`
+items. Each request asks for `:limit` items (default 200); the next page
+starts after the items actually received, and the stream stops once
+`totalCount` items have been seen. Protect list endpoints are not paginated
+— `list/1` already returns everything — so Protect has no streams.
 
 ### Lazy streaming (recommended)
 
@@ -681,7 +922,11 @@ UnifiApi.Network.Resources.stream_dpi_categories(client)
 |> Enum.to_list()
 ```
 
-Stream functions raise on API errors, making them safe to compose in pipelines.
+A mid-stream API error does **not** raise by default: the stream halts and
+yields `{:error, %UnifiApi.StreamError{}, offset}` as its last element, so a
+caller can resume from `offset`. Pass `raise_errors: true` to raise
+`UnifiApi.StreamError` instead — the simplest choice when you collect a whole
+stream with `Enum.to_list/1`.
 
 ### Available stream functions
 
@@ -695,10 +940,11 @@ Integration API (offset / limit):
 | Networks | `stream/3` |
 | Wifi | `stream/3` |
 | Firewall | `stream_zones/3`, `stream_policies/3` |
-| Hotspot | `stream_vouchers/3` |
+| Hotspot | `stream_vouchers/3`, `stream_guests/3` |
 | ACL | `stream/3` |
 | DNS | `stream/3` |
 | TrafficMatching | `stream/3` |
+| Switching | `stream_lags/3`, `stream_mc_lag_domains/3`, `stream_switch_stacks/3` |
 | Resources | `stream_wans/3`, `stream_vpn_tunnels/3`, `stream_vpn_servers/3`, `stream_radius_profiles/3`, `stream_device_tags/3`, `stream_dpi_categories/2`, `stream_dpi_applications/2`, `stream_countries/2` |
 
 Operational v1 API (`_start` / `_limit`, requires cookie auth):
@@ -733,16 +979,19 @@ with a custom `fetch_page` function.
 
 ### Manual pagination
 
-If you need per-page control, use `list` with `:offset` and `:limit`:
+If you need per-page control, use `list` with `:offset` and `:limit`. Each
+call returns one page envelope:
 
 ```elixir
-{:ok, page1} = UnifiApi.Network.Devices.list(client, site_id, limit: 50, offset: 0)
-{:ok, page2} = UnifiApi.Network.Devices.list(client, site_id, limit: 50, offset: 50)
+{:ok, %{"data" => page1, "totalCount" => total}} =
+  UnifiApi.Network.Devices.list(client, site_id, limit: 50, offset: 0)
+
+{:ok, %{"data" => page2}} =
+  UnifiApi.Network.Devices.list(client, site_id, limit: 50, offset: 50)
 
 # Filter (UniFi filter expression syntax)
-{:ok, wireless} = UnifiApi.Network.Clients.list(client, site_id,
-  filter: "type.eq(WIRELESS)"
-)
+{:ok, %{"data" => wireless}} =
+  UnifiApi.Network.Clients.list(client, site_id, filter: "type.eq(WIRELESS)")
 ```
 
 ### Filter syntax
@@ -792,12 +1041,12 @@ rows =
   |> Enum.flat_map(fn site ->
     UnifiApi.Network.Devices.stream(client, site["id"])
     |> Enum.map(fn device ->
-      [site["name"], device["name"], device["mac"], device["model"], device["state"]]
+      [site["name"], device["name"], device["macAddress"], device["model"], device["state"]]
       |> Enum.join(",")
     end)
   end)
 
-csv = ["site,name,mac,model,state" | rows] |> Enum.join("\n")
+csv = ["site,name,macAddress,model,state" | rows] |> Enum.join("\n")
 File.write!("devices.csv", csv)
 ```
 
@@ -833,10 +1082,10 @@ topology =
       site: site["name"],
       networks:
         UnifiApi.Network.Networks.stream(client, sid)
-        |> Enum.map(&Map.take(&1, ["id", "name", "vlanId", "subnet"])),
+        |> Enum.map(&Map.take(&1, ["id", "name", "vlanId", "management"])),
       devices:
         UnifiApi.Network.Devices.stream(client, sid)
-        |> Enum.map(&Map.take(&1, ["id", "name", "mac", "model", "state"]))
+        |> Enum.map(&Map.take(&1, ["id", "name", "macAddress", "model", "state"]))
     }
   end)
 ```
@@ -952,15 +1201,15 @@ sites_data =
       |> Enum.map(fn d ->
         %{
           name: d["name"],
-          mac: d["mac"],
+          mac: d["macAddress"],
           model: d["model"],
           state: d["state"],
-          ip: d["ip"]
+          ip: d["ipAddress"]
         }
       end)
 
-    connected_devices = Enum.count(devices, & &1.state == "CONNECTED")
-    disconnected_devices = Enum.count(devices, & &1.state == "DISCONNECTED")
+    online_devices = Enum.count(devices, & &1.state == "ONLINE")
+    offline_devices = Enum.count(devices, & &1.state == "OFFLINE")
 
     # Networks
     networks =
@@ -975,7 +1224,7 @@ sites_data =
     # WANs
     wans =
       UnifiApi.Network.Resources.stream_wans(client, sid)
-      |> Enum.map(&Map.take(&1, ["id", "name", "status"]))
+      |> Enum.map(&Map.take(&1, ["id", "name"]))
 
     %{
       site_id: sid,
@@ -989,8 +1238,8 @@ sites_data =
       },
       devices: %{
         total: length(devices),
-        connected: connected_devices,
-        disconnected: disconnected_devices,
+        online: online_devices,
+        offline: offline_devices,
         list: devices
       },
       networks: networks,
@@ -1069,7 +1318,7 @@ UnifiApi.Formatter.sites(sites)
 
 {:ok, devices} = UnifiApi.Network.Devices.list(client, site_id)
 UnifiApi.Formatter.devices(devices)
-# State column is color-coded: green=CONNECTED, yellow=CONNECTING, red=DISCONNECTED
+# State column is color-coded: green=ONLINE, yellow=UPDATING, red=OFFLINE
 
 {:ok, clients} = UnifiApi.Network.Clients.list(client, site_id)
 UnifiApi.Formatter.clients(clients)
@@ -1108,7 +1357,7 @@ UnifiApi.Formatter.anomalies(anomalies)
 ```elixir
 # Pick any columns
 {:ok, devices} = UnifiApi.Network.Devices.list(client, site_id)
-UnifiApi.Formatter.table(devices, ["name", "mac", "model", "state", "ip"],
+UnifiApi.Formatter.table(devices, ["name", "macAddress", "model", "state", "ipAddress"],
   title: "My Devices",
   colors: %{"state" => :state}
 )
@@ -1189,9 +1438,9 @@ outcome: `Sites.find_by_name/2` gives `{:error, :not_found}` and
 ### Upgrading from a previous version
 
 See [UPGRADING.md](UPGRADING.md) for breaking-change details and concrete
-before/after examples. v0.4.0 is a breaking release: the error umbrella
-above replaces ten ad-hoc shapes, path prefixes moved onto the client, and
-certificate pinning — which never actually worked — is now enforced.
+before/after examples. v0.5.0 is a breaking release: `Hotspot.delete_vouchers`
+takes its required filter, the looping Protect `stream/2` functions are gone,
+and Protect `list` calls reject pagination options the API never honoured.
 
 ## Multiple Controllers
 

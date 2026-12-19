@@ -10,7 +10,7 @@
 #   UNIFI_PASSWORD=secret \
 #   elixir examples/protect_events.exs
 
-Mix.install([{:unifi_api, "~> 0.3"}])
+Mix.install([{:unifi_api, "~> 0.5"}])
 
 base_url = System.fetch_env!("UNIFI_BASE_URL")
 username = System.fetch_env!("UNIFI_USERNAME")
