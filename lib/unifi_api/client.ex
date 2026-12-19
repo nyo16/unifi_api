@@ -151,7 +151,8 @@ defmodule UnifiApi.Client do
       receive_timeout: receive_timeout,
       finch: [pool_timeout: pool_timeout] ++ finch_pool_opts(opts),
       retry: if(max_retries > 0, do: &retry_transient/2, else: false),
-      max_retries: max_retries
+      max_retries: max_retries,
+      decoders: [json: &JSON.decode/1, json_api: &JSON.decode/1]
     )
     |> put_api_key(api_key)
     |> put_prefixes(opts)
@@ -711,7 +712,7 @@ defmodule UnifiApi.Client do
     params = build_params(opts)
 
     client
-    |> Req.post(url: path, json: body, params: params)
+    |> Req.post([url: path, params: params] ++ json_body(body))
     |> handle_response()
   end
 
@@ -727,7 +728,7 @@ defmodule UnifiApi.Client do
     params = build_params(opts)
 
     client
-    |> Req.put(url: path, json: body, params: params)
+    |> Req.put([url: path, params: params] ++ json_body(body))
     |> handle_response()
   end
 
@@ -743,8 +744,21 @@ defmodule UnifiApi.Client do
     params = build_params(opts)
 
     client
-    |> Req.patch(url: path, json: body, params: params)
+    |> Req.patch([url: path, params: params] ++ json_body(body))
     |> handle_response()
+  end
+
+  @doc false
+  # Request bodies go through Elixir's native `JSON` (OTP's `:json`) — Req's
+  # `json:` option always encodes with Jason. Responses are decoded natively
+  # too, via the `:decoders` `new/1` installs. Public only for
+  # `UnifiApi.Auth.Cookie`, which issues its requests through Req directly.
+  @spec json_body(term()) :: keyword()
+  def json_body(body) do
+    [
+      body: JSON.encode_to_iodata!(body),
+      headers: [{"content-type", "application/json"}, {"accept", "application/json"}]
+    ]
   end
 
   @doc """

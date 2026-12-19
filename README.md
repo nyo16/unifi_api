@@ -9,6 +9,9 @@ Elixir HTTP client for **UniFi Dream Machine** APIs, covering the **Network API*
 
 ## Installation
 
+Requires Elixir 1.19+ on Erlang/OTP 28+. JSON is handled by Elixir's native
+`JSON` module (OTP's `:json`).
+
 Add `unifi_api` to your list of dependencies in `mix.exs`:
 
 ```elixir

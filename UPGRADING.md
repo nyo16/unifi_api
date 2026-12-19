@@ -18,6 +18,8 @@ against a real controller.
 
 | Area | What changed | Severity |
 |------|--------------|----------|
+| Toolchain | Requires Elixir `~> 1.19` on OTP 28+ (was Elixir 1.18 / OTP 26). | Breaking — older toolchains no longer resolve the dependency. |
+| Malformed JSON responses | `%TransportError{reason: %Jason.DecodeError{}}` → `%TransportError{reason: %RuntimeError{}}` (native `JSON` decoder; the raw body is no longer carried). | Breaking only for code matching `Jason.DecodeError`. |
 | `Network.Hotspot.delete_vouchers` | `/2` → `/3` with a required filter. | Breaking — but the `/2` call was always rejected by the controller (missing required `filter`). |
 | Protect `stream/2` | Removed from `Chimes`, `Lights`, `Liveviews`, `Sensors`. | Breaking — compile error; it looped forever on ≥ 200 devices. |
 | Protect `list/2` options | `Chimes`/`Lights`/`Liveviews`/`Sensors`/`Viewers` reject `:limit`, `:offset`, `:filter` with `ArgumentError`. | Breaking — the API ignored them; results are unchanged. |
