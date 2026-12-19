@@ -8,6 +8,8 @@ For the full release history, see [CHANGELOG.md](CHANGELOG.md).
 
 ## v0.4.0 → v0.5.0
 
+**Released:** 2026-12-19
+
 Targets Network API v11.1.61 and Protect API v7.4.119. Most of the release is
 additive; the breaking changes below all replace calls that could not work
 against a real controller.
