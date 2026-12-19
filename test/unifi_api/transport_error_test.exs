@@ -293,38 +293,36 @@ defmodule UnifiApi.TransportErrorTest do
     end
 
     # FINDING (measured). With `content-type: application/json` the
-    # decoder *does* run, `Jason.decode/1` fails, and Req replaces the
-    # response with the `%Jason.DecodeError{}` exception — which reaches
+    # decoder *does* run. `Client.new/1` installs Elixir's native `JSON`
+    # as Req's JSON decoder; `JSON.decode/1` fails with a bare reason
+    # tuple, which Req wraps in a `RuntimeError` — so the failure reaches
     # the library as `{:error, exception}`, indistinguishable from an
-    # adapter failure. `UnifiApi.Error.from_transport/1` therefore
-    # classifies it as a `TransportError`, even though an HTTP 200
-    # response definitely *did* arrive. Two consequences worth knowing:
+    # adapter failure, and `UnifiApi.Error.from_transport/1` classifies it
+    # as a `TransportError` even though an HTTP 200 response definitely
+    # *did* arrive. An `%ApiError{status: 200}` would be the honest
+    # classification; pinned so the behaviour is on record.
     #
-    #   1. `:reason` holds a struct, not an atom, so
-    #      `%TransportError{reason: :timeout}`-style matching silently
-    #      misses it; the moduledoc's "never produced an HTTP response"
-    #      contract is violated. An `%ApiError{status: 200}` would be the
-    #      honest classification.
-    #   2. `%Jason.DecodeError{data:}` carries the RAW response body,
-    #      and `TransportError.message/1` renders `inspect(reason)` — so
-    #      the unscrubbed body reaches logs, bypassing
-    #      `Client.scrub_body_preview/1` (CWE-209).
-    #
-    # Asserted exactly as observed. `Jason` is Req's own decoder (a
-    # transitive dep), which is why its struct appears in our contract.
-    test "get/3 wraps a JSON decode failure as %TransportError{reason: %Jason.DecodeError{}}" do
+    # Unlike Req's default (Jason, whose `%Jason.DecodeError{data:}` carried
+    # the RAW body into `inspect/1` and logs — CWE-209), the native decoder's
+    # error names only the offending byte and offset, never the body.
+    test "get/3 wraps a JSON decode failure as a TransportError that does not carry the body" do
       client =
-        test_client(fn conn ->
-          conn
-          |> Plug.Conn.put_resp_content_type("application/json")
-          |> Plug.Conn.send_resp(200, "{not json")
-        end)
+        [base_url: "http://localhost", api_key: "test-key", max_retries: 0]
+        |> Client.new()
+        |> Req.merge(
+          plug: fn conn ->
+            conn
+            |> Plug.Conn.put_resp_content_type("application/json")
+            |> Plug.Conn.send_resp(200, "{not json")
+          end
+        )
 
-      assert {:error, %TransportError{reason: reason, original: original}} =
+      assert {:error, %TransportError{reason: %RuntimeError{message: message} = reason} = error} =
                Client.get(client, "/v1/sites")
 
-      assert %Jason.DecodeError{position: 1, token: nil, data: "{not json"} = reason
-      assert original == reason
+      assert message == "decoding response body failed: {:invalid_byte, 1, 110}"
+      refute inspect(reason) =~ "not json"
+      refute Exception.message(error) =~ "not json"
     end
   end
 

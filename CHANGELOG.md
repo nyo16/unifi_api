@@ -12,8 +12,9 @@ and **Protect API v7.4.119** — covering every endpoint in both, and fixes
 pagination and lookup bugs that made several functions unusable against a
 real controller.
 
-> **Upgrading from 0.4.0?** Four small breaking changes, each replacing a
-> call that could not work; see [UPGRADING.md](UPGRADING.md).
+> **Upgrading from 0.4.0?** Requires Elixir 1.19+ on OTP 28+, plus four
+> small API breaks that each replace a call that could not work; see
+> [UPGRADING.md](UPGRADING.md).
 
 ### Fixed
 
@@ -88,6 +89,14 @@ real controller.
 
 ### Changed
 
+- Requires Elixir `~> 1.19` (was `~> 1.18`); CI now tests Elixir 1.19 and
+  1.20 on OTP 28 and 29.
+- JSON request and response bodies go through Elixir's native `JSON` (OTP's
+  `:json`) instead of Req's default Jason. A malformed JSON response still
+  surfaces as `UnifiApi.TransportError`, but its `:reason` is now a
+  `RuntimeError` naming only the offending byte and offset — the
+  `%Jason.DecodeError{}` it replaces carried the raw response body into
+  `inspect/1` and logs.
 - `Network.Hotspot.delete_vouchers/2` → `delete_vouchers/3` (required
   filter).
 - Protect `Chimes`/`Lights`/`Liveviews`/`Sensors`/`Viewers` `list/2` accept

@@ -84,7 +84,7 @@ defmodule UnifiApi.Auth.Cookie do
     body = build_login_body(style, username, password, remember)
     path = login_path(style)
 
-    case Req.post(client, url: path, json: body) do
+    case Req.post(client, [url: path] ++ UnifiApi.Client.json_body(body)) do
       {:ok, %Req.Response{status: 200} = resp} ->
         {:ok, install_session(client, resp, style)}
 
@@ -131,7 +131,7 @@ defmodule UnifiApi.Auth.Cookie do
     style = Keyword.get(opts, :style, :udm)
     path = if style == :udm, do: "/api/auth/logout", else: "/api/logout"
 
-    case Req.post(client, url: path, json: %{}) do
+    case Req.post(client, [url: path] ++ UnifiApi.Client.json_body(%{})) do
       {:ok, %Req.Response{status: status}}
       when status in 200..299 ->
         :ok
