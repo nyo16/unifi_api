@@ -516,6 +516,12 @@ defmodule UnifiApi.Protect.Subscription do
     end
   end
 
+  # `Mint.HTTP.connect/4` returns Mint's opaque connection types, and
+  # `Mint.WebSocket.upgrade/5`'s success typing pattern-matches on the
+  # concrete structs, so OTP 27's Dialyzer reports `call_with_opaque` for
+  # every caller of `upgrade/5`. Passing the connection straight from
+  # `connect/4` is the documented usage; suppressed for this function only.
+  @dialyzer {:nowarn_function, upgrade: 2}
   defp upgrade(conn, state) do
     case Mint.WebSocket.upgrade(state.ws_scheme, conn, state.path, state.headers) do
       {:ok, conn, ref} ->
@@ -559,13 +565,16 @@ defmodule UnifiApi.Protect.Subscription do
 
   defp handle_response(_other, state), do: {:ok, state}
 
-  # Dialyzer's success typing of `Mint.WebSocket.new/4` (through Mint's
-  # opaque connection types) concludes it can only return `{:error, _, _}`,
-  # so it flags the `{:ok, conn, websocket}` clause below as unmatchable.
-  # It is the path every successful upgrade takes — exercised end to end by
-  # the message-delivery tests against `test/support/ws_server.ex` — so the
-  # warning is suppressed for this function only.
-  @dialyzer {:no_match, finish_upgrade: 1}
+  # Dialyzer misreads `Mint.WebSocket.new/4` through Mint's opaque types,
+  # differently per OTP release: OTP 29 decides it can only return
+  # `{:error, _, _}` (flagging the `{:ok, conn, websocket}` clause as
+  # unmatchable), OTP 27 types the returned websocket as the concrete
+  # `%Mint.WebSocket{}` struct and then rejects passing it on to
+  # `decode_frames/2` as the opaque `Mint.WebSocket.t()`. That clause is the
+  # path every successful upgrade takes — exercised end to end by the
+  # message-delivery tests against `test/support/ws_server.ex` — so warnings
+  # are suppressed for this function only.
+  @dialyzer {:nowarn_function, finish_upgrade: 1}
   defp finish_upgrade(%{upgrade: %{status: 101} = upgrade} = state) do
     cancel_upgrade_timer(state)
 
