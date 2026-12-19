@@ -13,8 +13,8 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   MIX_ENV: test
-  ELIXIR_VERSION: "1.18.3"
-  OTP_VERSION: "27.2"
+  ELIXIR_VERSION: "1.20.5"
+  OTP_VERSION: "29.2"
 
 jobs:
   compile:
@@ -167,18 +167,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Minimum supported: Elixir 1.18 (stdlib JSON) on OTP 26.
+          # Minimum supported: Elixir 1.19 on OTP 28.
           - os: ubuntu-latest
-            elixir: "1.18.0"
-            otp: "26.2.5"
+            elixir: "1.19.7"
+            otp: "28.5"
+          # Elixir 1.20 on the oldest supported OTP.
+          - os: ubuntu-latest
+            elixir: "1.20.5"
+            otp: "28.5"
           # Canonical combo also used by format / credo / dialyzer / publish.
           - os: ubuntu-latest
-            elixir: "1.18.3"
-            otp: "27.2"
-          # Latest in the 1.18 line on the latest OTP.
-          - os: ubuntu-latest
-            elixir: "1.18.4"
-            otp: "27.2"
+            elixir: "1.20.5"
+            otp: "29.2"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
